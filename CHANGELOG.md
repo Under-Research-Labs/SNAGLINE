@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `SilentAbortDetector` rejects an empty `output_action_types` (or one containing an
+  empty string) with a `ValueError` at construction. Before, an empty set made
+  every error-free episode look like a silent abort (#836).
 - `POST /security/eval` now applies the optional `agent_id` to agent-scoped
   rules from a policy passed to `snagline serve --policy` (#816).
 - `evaluate_request` now inspects shell commands carried in `tool_input`
