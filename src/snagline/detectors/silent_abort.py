@@ -63,7 +63,14 @@ class SilentAbortDetector:
         config: Config | None = None,
     ) -> None:
         if output_action_types is not None:
-            self.output_action_types = frozenset(output_action_types)
+            types = frozenset(output_action_types)
+            if not types or "" in types:
+                raise ValueError(
+                    "output_action_types must be a non-empty set of non-empty "
+                    "action type names; an empty set would flag every "
+                    "error-free episode as a silent abort"
+                )
+            self.output_action_types = types
         elif config is not None:
             self.output_action_types = config.silent_abort_output_action_types
         else:
