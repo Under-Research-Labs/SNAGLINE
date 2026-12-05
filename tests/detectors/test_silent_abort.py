@@ -175,3 +175,9 @@ def test_init_reads_config_silent_abort_output_action_types_issue_686() -> None:
         config=cfg,
     )
     assert override_detector.output_action_types == frozenset({"custom_output"})
+
+
+@pytest.mark.parametrize("types", [set(), frozenset(), {""}, {"message", ""}])
+def test_empty_output_action_types_rejected(types: set[str]) -> None:
+    with pytest.raises(ValueError, match="output_action_types"):
+        SilentAbortDetector(output_action_types=types)
