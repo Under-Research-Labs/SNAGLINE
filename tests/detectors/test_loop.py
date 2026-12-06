@@ -142,16 +142,23 @@ def test_loop_threshold_equal_to_window_is_accepted() -> None:
 
 
 def test_loop_zero_window_disables_threshold_check() -> None:
-    # A zero window is a fail-safe disable: the threshold can never be
-    # reached, but that is deliberate, not a misconfiguration.
-    d = LoopDetector(window_size=0, repeat_threshold=99)
-    assert d.window_size == 0
-    assert d.repeat_threshold == 99
+    # A zero window from Config is a fail-safe disable: the threshold can
+    # never be reached, but that is deliberate, not a misconfiguration.
     cfg = Config()
     cfg.loop_window_size = 0
     cfg.loop_repeat_threshold = 99
     d = LoopDetector(config=cfg)
     assert d.window_size == 0
+    assert d.repeat_threshold == 99
+
+
+def test_loop_explicit_zero_window_rejects_threshold_above_window() -> None:
+    # An explicit zero window is not exempt: with both values explicit the
+    # threshold exceeds the window, so it raises like any other case.
+    with pytest.raises(
+        ValueError, match="loop_repeat_threshold must fit inside the loop window"
+    ):
+        LoopDetector(window_size=0, repeat_threshold=99)
 
 
 def test_loop_bool_and_non_integer_thresholds_rejected() -> None:

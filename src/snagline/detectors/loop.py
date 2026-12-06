@@ -132,13 +132,14 @@ class LoopDetector:
         # the explicit window can never fire, matching the Config rule in
         # config.py. Only explicit kwargs are checked: the issue scopes the
         # check to both values being explicit constructor arguments, and a
-        # zero window from Config is a deliberate fail-safe disable while a
         # config-sourced threshold mutated after construction must still
-        # score rather than raise.
+        # score rather than raise. A zero window from Config stays a
+        # deliberate fail-safe disable (it never reaches this guard), but an
+        # explicit zero window is not exempt: with both values explicit the
+        # threshold exceeds the window, so it raises like any other case.
         if (
             window_size is not None
             and repeat_threshold is not None
-            and window_size > 0
             and repeat_threshold > window_size
         ):
             raise ValueError(
