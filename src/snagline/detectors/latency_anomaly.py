@@ -69,8 +69,19 @@ def _validate_cusum_bars(k: float, h: float) -> None:
     comparison false, which silently disables the detector, while an infinite
     ``h`` can never be crossed. ``h`` is also the denominator of the risk score,
     so ``0`` raises ``ZeroDivisionError`` at ingest and a negative bar alarms on
-    healthy traffic.
+    healthy traffic. A bool is rejected too: bool is an int subclass, so
+    ``True`` passes ``math.isfinite`` and silently becomes 1.
     """
+    if isinstance(k, bool):
+        raise ValueError(
+            f"k must be a number, not bool; got {k!r}. bool is an int "
+            "subclass, so True passes math.isfinite and silently becomes 1"
+        )
+    if isinstance(h, bool):
+        raise ValueError(
+            f"h must be a number, not bool; got {h!r}. bool is an int "
+            "subclass, so True passes math.isfinite and silently becomes 1"
+        )
     if not math.isfinite(k) or k < 0:
         raise ValueError(
             f"k must be >= 0 and finite; got {k!r}. The slack is subtracted from "
