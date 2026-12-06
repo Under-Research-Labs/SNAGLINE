@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `AdaptiveSampler` now rejects `bool` sample rates (`True`, `False`) with a
+  `ValueError` at construction. `bool` is an `int` subclass, so `True`
+  previously coerced to `1.0` (sample everything) and `False` to `0.0`
+  (sample nothing) instead of failing like other invalid rates (#854).
 - LangChain chat signatures no longer hash message object reprs. langchain-core
   1.9 message reprs carry a fresh per-message `id`, so `str(messages)` made
   every repeated prompt hash differently and `LoopDetector` never fired on
