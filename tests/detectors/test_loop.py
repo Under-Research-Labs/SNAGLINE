@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+
 from snagline.config import Config
 from snagline.detectors.loop import LoopDetector
 from snagline.events import StepEvent, make_signature

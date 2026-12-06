@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+
 from snagline.config import Config
 from snagline.detectors.error_cascade import ErrorCascadeDetector
 from snagline.events import StepEvent
