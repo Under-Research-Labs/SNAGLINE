@@ -43,11 +43,15 @@ class DiagnosticMetrics:
             raise ValueError("max_samples must be a positive integer")
 
     def record_counter(self, name: str, increment: int = 1) -> None:
-        """Increment named counter by specified non-negative amount."""
+        """Increment named counter by a non-negative integer amount."""
         if not name:
             raise ValueError("counter name cannot be empty")
-        if isinstance(increment, bool) or not math.isfinite(increment) or increment < 0:
-            raise ValueError("increment must be a non-negative finite number")
+        if (
+            isinstance(increment, bool)
+            or not isinstance(increment, int)
+            or increment < 0
+        ):
+            raise ValueError("increment must be a non-negative integer")
         self.counters[name] = self.counters.get(name, 0) + increment
 
     def record_timing(self, name: str, value: float) -> None:
