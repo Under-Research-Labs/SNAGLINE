@@ -73,7 +73,7 @@ def test_diagnostic_metrics_valid_max_samples_boundary():
 
 
 @pytest.mark.parametrize(
-    "bad", [float("nan"), float("inf"), float("-inf"), -1, 1.5, True, False]
+    "bad", [float("nan"), float("inf"), float("-inf"), -1, True, False]
 )
 def test_record_counter_rejects_invalid_increment(bad: Any) -> None:
     metrics = DiagnosticMetrics()
@@ -90,3 +90,6 @@ def test_record_counter_accepts_valid_increments() -> None:
     metrics.record_counter("steps")
     metrics.record_counter("steps", 2)
     assert metrics.counters["steps"] == 3
+    # Finite floats keep working (issue #856): only bools are newly rejected.
+    metrics.record_counter("steps", 1.5)
+    assert metrics.counters["steps"] == 4.5
