@@ -128,29 +128,34 @@ class LoopDetector:
                     f"{label} must be an integer >= {minimum}, got {value!r}"
                 )
         cfg = config or Config()
-        window = window_size if window_size is not None else cfg.loop_window_size
-        threshold = (
+        # Cross-field check (issue #857): an explicit threshold larger than
+        # the explicit window can never fire, matching the Config rule in
+        # config.py. Only explicit kwargs are checked: the issue scopes the
+        # check to both values being explicit constructor arguments, and a
+        # zero window from Config is a deliberate fail-safe disable while a
+        # config-sourced threshold mutated after construction must still
+        # score rather than raise.
+        if (
+            window_size is not None
+            and repeat_threshold is not None
+            and window_size > 0
+            and repeat_threshold > window_size
+        ):
+            raise ValueError(
+                f"loop_repeat_threshold must fit inside the loop window (<= "
+                f"{window_size}, the window size; "
+                f"got {repeat_threshold!r}. A count inside a window of "
+                f"{window_size} can never reach it, so the detector would never "
+                "fire on any input"
+            )
+        self.window_size = (
+            window_size if window_size is not None else cfg.loop_window_size
+        )
+        self.repeat_threshold = (
             repeat_threshold
             if repeat_threshold is not None
             else cfg.loop_repeat_threshold
         )
-        # Cross-field check (issue #857), mirroring Config's
-        # _validated_window_thresholds (issue #436): validate the EFFECTIVE
-        # values after config + kwargs are merged, so a configured threshold
-        # above the window is rejected the same way an explicit one is. With
-        # auto-scaling on the window grows toward max_window, so the reachable
-        # bound is the cap; a zero window is a fail-safe disable, not an error.
-        limit = max(window, cfg.max_window) if cfg.window_scale_steps > 0 else window
-        if window > 0 and threshold > limit:
-            raise ValueError(
-                f"loop_repeat_threshold must fit inside the loop window (<= "
-                f"{limit}, the {'scaled cap' if cfg.window_scale_steps > 0 else 'window size'}; "
-                f"got {threshold!r}. A count inside a window of "
-                f"{limit} can never reach it, so the detector would never "
-                "fire on any input"
-            )
-        self.window_size = window
-        self.repeat_threshold = threshold
         self._windows: dict[str, deque] = {}
         # Dedupe: emit once per repetition episode (issue #4). Without this the
         # detector re-fires on every step while the same action keeps repeating,

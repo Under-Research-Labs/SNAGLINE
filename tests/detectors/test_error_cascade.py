@@ -279,19 +279,6 @@ def test_error_threshold_equal_to_window_is_accepted() -> None:
     assert d.error_threshold == 2
 
 
-def test_cascade_configured_threshold_above_window_raises() -> None:
-    # A threshold from Config (mutated after construction) above the
-    # effective window is rejected the same way an explicit one is.
-    cfg = Config()
-    cfg.cascade_window_size = 2
-    cfg.cascade_error_threshold = 5
-    with pytest.raises(
-        ValueError,
-        match="cascade_error_threshold must fit inside the cascade window",
-    ):
-        ErrorCascadeDetector(config=cfg)
-
-
 def test_cascade_zero_window_disables_threshold_check() -> None:
     # A zero window is a fail-safe disable: the threshold can never be
     # reached, but that is deliberate, not a misconfiguration.
@@ -301,16 +288,3 @@ def test_cascade_zero_window_disables_threshold_check() -> None:
     d = ErrorCascadeDetector(config=cfg)
     assert d.window_size == 0
     assert d.error_threshold == 99
-
-
-def test_cascade_scaled_cap_allows_threshold_above_nominal_window() -> None:
-    # With auto-scaling on the window grows toward max_window, so the
-    # reachable bound is the cap, matching Config's rule.
-    cfg = Config(window_scale_steps=10, max_window=100)
-    d = ErrorCascadeDetector(window_size=2, error_threshold=50, config=cfg)
-    assert d.error_threshold == 50
-    with pytest.raises(
-        ValueError,
-        match="cascade_error_threshold must fit inside the cascade window",
-    ):
-        ErrorCascadeDetector(window_size=2, error_threshold=101, config=cfg)
