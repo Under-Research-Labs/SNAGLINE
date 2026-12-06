@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-
+from snagline.config import Config
 from snagline.detectors.error_cascade import ErrorCascadeDetector
 from snagline.events import StepEvent
 from snagline.risk import severity_from_score
@@ -113,8 +113,11 @@ def _first_score(n_errors: int, episode: str) -> float:
     A fresh episode per call keeps the cascades independent -- the dedupe flag
     would otherwise suppress every fire after the first.
     """
+    # error_threshold == window_size: the density rule stays reachable in
+    # principle (issue #857 forbids an unreachable threshold) but can never
+    # fire within this test's few steps, isolating the consecutive rule.
     d = ErrorCascadeDetector(
-        window_size=10, error_threshold=99, consecutive_threshold=3
+        window_size=10, error_threshold=10, consecutive_threshold=3
     )
     last = None
     for i in range(n_errors):
@@ -172,8 +175,10 @@ def test_sustained_cascade_at_one_band_still_alerts_once():
 def test_cleared_cascade_rearms_the_band():
     # When the cascade clears, the band must reset so an independent later
     # cascade alerts from the bottom again (mirrors ``LoopDetector``).
+    # error_threshold == window_size, as in _first_score: reachable in
+    # principle, never met within this test's seven steps.
     d = ErrorCascadeDetector(
-        window_size=10, error_threshold=99, consecutive_threshold=3
+        window_size=10, error_threshold=10, consecutive_threshold=3
     )
     d.observe(_event(0, True))
     d.observe(_event(1, True))
@@ -272,3 +277,40 @@ def test_error_threshold_equal_to_window_is_accepted() -> None:
     d = ErrorCascadeDetector(window_size=2, error_threshold=2)
     assert d.window_size == 2
     assert d.error_threshold == 2
+
+
+def test_cascade_configured_threshold_above_window_raises() -> None:
+    # A threshold from Config (mutated after construction) above the
+    # effective window is rejected the same way an explicit one is.
+    cfg = Config()
+    cfg.cascade_window_size = 2
+    cfg.cascade_error_threshold = 5
+    with pytest.raises(
+        ValueError,
+        match="cascade_error_threshold must fit inside the cascade window",
+    ):
+        ErrorCascadeDetector(config=cfg)
+
+
+def test_cascade_zero_window_disables_threshold_check() -> None:
+    # A zero window is a fail-safe disable: the threshold can never be
+    # reached, but that is deliberate, not a misconfiguration.
+    cfg = Config()
+    cfg.cascade_window_size = 0
+    cfg.cascade_error_threshold = 99
+    d = ErrorCascadeDetector(config=cfg)
+    assert d.window_size == 0
+    assert d.error_threshold == 99
+
+
+def test_cascade_scaled_cap_allows_threshold_above_nominal_window() -> None:
+    # With auto-scaling on the window grows toward max_window, so the
+    # reachable bound is the cap, matching Config's rule.
+    cfg = Config(window_scale_steps=10, max_window=100)
+    d = ErrorCascadeDetector(window_size=2, error_threshold=50, config=cfg)
+    assert d.error_threshold == 50
+    with pytest.raises(
+        ValueError,
+        match="cascade_error_threshold must fit inside the cascade window",
+    ):
+        ErrorCascadeDetector(window_size=2, error_threshold=101, config=cfg)

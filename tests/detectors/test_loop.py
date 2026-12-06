@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-
+from snagline.config import Config
 from snagline.detectors.loop import LoopDetector
 from snagline.events import StepEvent, make_signature
 
@@ -139,3 +139,51 @@ def test_loop_threshold_equal_to_window_is_accepted() -> None:
     d = LoopDetector(window_size=2, repeat_threshold=2)
     assert d.window_size == 2
     assert d.repeat_threshold == 2
+
+
+def test_loop_configured_threshold_above_window_raises() -> None:
+    # A threshold from Config (mutated after construction) above the
+    # effective window is rejected the same way an explicit one is.
+    cfg = Config()
+    cfg.loop_window_size = 2
+    cfg.loop_repeat_threshold = 5
+    with pytest.raises(
+        ValueError, match="loop_repeat_threshold must fit inside the loop window"
+    ):
+        LoopDetector(config=cfg)
+
+
+def test_loop_zero_window_disables_threshold_check() -> None:
+    # A zero window is a fail-safe disable: the threshold can never be
+    # reached, but that is deliberate, not a misconfiguration.
+    d = LoopDetector(window_size=0, repeat_threshold=99)
+    assert d.window_size == 0
+    assert d.repeat_threshold == 99
+    cfg = Config()
+    cfg.loop_window_size = 0
+    cfg.loop_repeat_threshold = 99
+    d = LoopDetector(config=cfg)
+    assert d.window_size == 0
+
+
+def test_loop_scaled_cap_allows_threshold_above_nominal_window() -> None:
+    # With auto-scaling on the window grows toward max_window, so the
+    # reachable bound is the cap, matching Config's rule.
+    cfg = Config(window_scale_steps=10, max_window=100)
+    d = LoopDetector(window_size=2, repeat_threshold=50, config=cfg)
+    assert d.repeat_threshold == 50
+    with pytest.raises(
+        ValueError, match="loop_repeat_threshold must fit inside the loop window"
+    ):
+        LoopDetector(window_size=2, repeat_threshold=101, config=cfg)
+
+
+def test_loop_bool_and_non_integer_thresholds_rejected() -> None:
+    # A bool or fractional threshold must raise a type error, not the
+    # cross-field error (and never silently become 1).
+    with pytest.raises(ValueError, match="repeat_threshold must be an integer"):
+        LoopDetector(window_size=2, repeat_threshold=True)
+    with pytest.raises(ValueError, match="repeat_threshold must be an integer"):
+        LoopDetector(window_size=2, repeat_threshold=2.5)
+    with pytest.raises(ValueError, match="window_size must be an integer"):
+        LoopDetector(window_size=True, repeat_threshold=2)
