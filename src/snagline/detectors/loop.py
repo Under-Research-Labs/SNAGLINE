@@ -114,6 +114,24 @@ class LoopDetector:
         normalizer: Callable[[str], str] | None = None,
     ) -> None:
         cfg = config or Config()
+        # Cross-field check (issue #857): an explicit threshold larger than
+        # the explicit window can never fire, matching the Config rule in
+        # config.py. Only explicit kwargs are checked: a zero window from
+        # Config is a deliberate fail-safe disable, and a value mutated
+        # after construction is left alone.
+        if (
+            window_size is not None
+            and repeat_threshold is not None
+            and window_size > 0
+            and repeat_threshold > window_size
+        ):
+            raise ValueError(
+                f"loop_repeat_threshold must fit inside the loop window (<= "
+                f"{window_size}, the window size; "
+                f"got {repeat_threshold!r}. A count inside a window of "
+                f"{window_size} can never reach it, so the detector would never "
+                "fire on any input"
+            )
         self.window_size = (
             window_size if window_size is not None else cfg.loop_window_size
         )

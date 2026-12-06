@@ -258,3 +258,17 @@ def test_explicit_sizes_and_thresholds_must_be_positive_integers(
 ) -> None:
     with pytest.raises(ValueError, match=name):
         ErrorCascadeDetector(**{name: value})  # type: ignore[arg-type]
+
+
+def test_error_threshold_above_window_raises() -> None:
+    with pytest.raises(
+        ValueError,
+        match="cascade_error_threshold must fit inside the cascade window",
+    ):
+        ErrorCascadeDetector(window_size=2, error_threshold=5)
+
+
+def test_error_threshold_equal_to_window_is_accepted() -> None:
+    d = ErrorCascadeDetector(window_size=2, error_threshold=2)
+    assert d.window_size == 2
+    assert d.error_threshold == 2

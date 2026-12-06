@@ -91,6 +91,24 @@ class ErrorCascadeDetector:
                 continue
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{label} must be an integer >= 1, got {value!r}")
+        # Cross-field check (issue #857): an explicit threshold larger than
+        # the explicit window can never fire, matching the Config rule in
+        # config.py. Only explicit kwargs are checked, and only when the
+        # window can actually hold the threshold (a zero window is a
+        # deliberate fail-safe disable).
+        if (
+            window_size is not None
+            and error_threshold is not None
+            and window_size > 0
+            and error_threshold > window_size
+        ):
+            raise ValueError(
+                f"cascade_error_threshold must fit inside the cascade window (<= "
+                f"{window_size}, the window size; "
+                f"got {error_threshold!r}. The density rule needs that many "
+                f"flagged steps inside a window of {window_size}, which can "
+                "never hold, so the detector would never fire on any input"
+            )
         cfg = config or Config()
         self.window_size = (
             window_size if window_size is not None else cfg.cascade_window_size
