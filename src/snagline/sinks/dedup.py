@@ -58,7 +58,7 @@ from collections.abc import Callable
 from typing import Any
 
 from snagline.risk import FailureRisk
-from snagline.sinks.base import AlertSink, format_sink_repr
+from snagline.sinks.base import AlertSink, _finite_float, format_sink_repr
 
 logger = logging.getLogger("snagline")
 
@@ -98,7 +98,7 @@ class DedupSink:
         self._sink = sink
         # A bool is an int subclass, so True would pass the finite check below
         # and quietly become a 1 second window (issue #876). It is a caller bug.
-        if isinstance(cooldown_seconds, bool) or not math.isfinite(cooldown_seconds):
+        if isinstance(cooldown_seconds, bool) or not _finite_float(cooldown_seconds):
             # Checked before the > 0 classification below: nan and -inf make
             # neither comparison true, so they used to fall through into the
             # disable branch and an operator who asked for a cooldown got an

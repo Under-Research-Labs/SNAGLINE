@@ -36,12 +36,11 @@ from __future__ import annotations
 import collections
 import contextlib
 import logging
-import math
 import threading
 import time
 
 from snagline.risk import FailureRisk
-from snagline.sinks.base import AlertSink, format_sink_repr
+from snagline.sinks.base import AlertSink, _finite_float, format_sink_repr
 
 logger = logging.getLogger("snagline")
 
@@ -60,7 +59,7 @@ class BatchingSink:
         self._max_batch = max(1, max_batch)
         if (
             isinstance(flush_interval, bool)
-            or not math.isfinite(flush_interval)
+            or not _finite_float(flush_interval)
             or flush_interval <= 0.0
         ):
             # A non-positive interval makes _wake.wait return immediately, so
@@ -91,7 +90,7 @@ class BatchingSink:
         self._flush_interval = flush_interval
         if max_per_second is not None and (
             isinstance(max_per_second, bool)
-            or not math.isfinite(max_per_second)
+            or not _finite_float(max_per_second)
             or max_per_second <= 0.0
         ):
             # A negative rate inverts the gate below (``wait`` is always
