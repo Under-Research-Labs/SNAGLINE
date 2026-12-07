@@ -58,7 +58,11 @@ class BatchingSink:
     ) -> None:
         self._sink = sink
         self._max_batch = max(1, max_batch)
-        if not math.isfinite(flush_interval) or flush_interval <= 0.0:
+        if (
+            isinstance(flush_interval, bool)
+            or not math.isfinite(flush_interval)
+            or flush_interval <= 0.0
+        ):
             # A non-positive interval makes _wake.wait return immediately, so
             # the flusher busy-spins on an empty queue (~780k passes/sec, a
             # full core, for the life of the process) while still delivering
@@ -74,13 +78,19 @@ class BatchingSink:
             # OverflowError, so a clean shutdown dies too; nan busy-spins like
             # the non-positive case and then makes close() raise ValueError.
             # Neither paces anything, so they join the same rejection.
+            #
+            # A bool sneaks past both checks (bool subclasses int, so True is
+            # finite and positive) and becomes a 1-second interval -- almost
+            # certainly a caller bug, not a deliberate pace (issue #875).
             raise ValueError(
                 f"flush_interval must be a finite positive number; "
                 f"got {flush_interval!r}"
             )
         self._flush_interval = flush_interval
         if max_per_second is not None and (
-            not math.isfinite(max_per_second) or max_per_second <= 0.0
+            isinstance(max_per_second, bool)
+            or not math.isfinite(max_per_second)
+            or max_per_second <= 0.0
         ):
             # A negative rate inverts the gate below (``wait`` is always
             # negative, so delivery is never paced), NaN makes every
@@ -90,6 +100,9 @@ class BatchingSink:
             # (issue #771). None is the one form of "unpaced" this sink
             # supports, so anything else must be a real finite rate; reject
             # rather than clamp -- a rate has no meaningful floor here.
+            #
+            # A bool slips through as a 1-per-second rate for the same
+            # subclass reason (issue #875).
             raise ValueError(
                 f"max_per_second must be a finite positive number or None; "
                 f"got {max_per_second!r}"
