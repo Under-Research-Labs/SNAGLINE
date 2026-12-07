@@ -66,6 +66,21 @@ def test_failure_risk_rejects_huge_integer_score_with_value_error() -> None:
         FailureRisk("ep-1", "step-1", 10**400, "loop", "detail", 1.0)
 
 
+@pytest.mark.parametrize("bad_detail", [123, ["oops"], None, 1.5, True])
+def test_failure_risk_rejects_non_string_detail(bad_detail: Any) -> None:
+    """Issue #930: detail is the documented string explanation field; a
+    non-string value is a construction error, not a stored value."""
+    with pytest.raises(ValueError, match=r"detail must be a string"):
+        FailureRisk("ep-1", "step-1", 0.5, "loop", bad_detail, 1.0)
+
+
+def test_failure_risk_accepts_string_detail() -> None:
+    risk = FailureRisk("ep-1", "step-1", 0.5, "loop", "", 1.0)
+    assert risk.detail == ""
+    risk = FailureRisk("ep-1", "step-1", 0.5, "loop", "detail", 1.0)
+    assert risk.detail == "detail"
+
+
 @pytest.mark.parametrize(
     "bad_severity",
     ["bogus", "INFO", "info ", 123, None, ["info"], "warning "],

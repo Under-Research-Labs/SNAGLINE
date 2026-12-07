@@ -119,6 +119,13 @@ class FailureRisk:
             raise ValueError("score must be a finite number in [0.0, 1.0]")
         if not _is_finite_number(self.timestamp):
             raise ValueError("timestamp must be a finite number")
+        # detail is the human-readable explanation carried into every sink
+        # payload and log line; a non-string there produces payloads no
+        # consumer can interpret as the documented string field (issue #930).
+        if not isinstance(self.detail, str):
+            raise ValueError(
+                f"detail must be a string, got {type(self.detail).__name__}"
+            )
         # Derive a routing hint from the score only when the caller left
         # severity unset. A caller that passes `severity=` explicitly keeps
         # that value -- all three legal values, warning included.
