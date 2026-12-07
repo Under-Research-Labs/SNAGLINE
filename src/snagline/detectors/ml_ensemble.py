@@ -60,6 +60,15 @@ class MLOrchestrator:
         config: Config | None = None,
         model: Callable[[list[float]], float] | None = None,
     ) -> None:
+        # A bare string is a caller bug: list("xy") would store one character
+        # per component and every observe() would fail inside the fail-open
+        # isolation, leaving the ensemble permanently silent (issue #950).
+        # Reject it at construction naming the parameter.
+        if isinstance(detectors, (str, bytes)):
+            raise ValueError(
+                "detectors must be a list or tuple of detector instances, "
+                f"not a single {type(detectors).__name__}"
+            )
         self._base = list(detectors)
         self._cfg = config or Config()
         self._model = model
