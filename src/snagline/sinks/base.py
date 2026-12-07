@@ -85,6 +85,23 @@ def validate_min_severity(min_severity: str | None) -> None:
         )
 
 
+def _finite_float(value: object) -> bool:
+    """Return whether value is a finite number representable as a float.
+
+    ``math.isfinite`` converts an ``int`` to ``float`` first, so a finite but
+    huge integer such as ``10**400`` raises ``OverflowError`` instead of
+    returning ``False`` (issue #900). A deadline, interval, rate or cooldown
+    that no float can represent can never be joined, waited or compared
+    against, so it is rejected the same way the non-finite values already
+    are. Callers reject ``bool`` ahead of this check; other non-numeric types
+    keep raising ``TypeError`` exactly as ``math.isfinite`` does today.
+    """
+    try:
+        return math.isfinite(value)  # type: ignore[arg-type]
+    except OverflowError:
+        return False
+
+
 def validate_timeout(timeout: float) -> None:
     """Validate a sink POST wall-clock deadline (issue #805).
 
@@ -101,8 +118,13 @@ def validate_timeout(timeout: float) -> None:
     bug, and one that fails silently rather than loudly. ``False`` was already
     rejected as the 0 it folds to. Reject both ahead of the finite check, like
     the other numeric validators in this codebase.
+
+    A finite integer too large for any float (issue #900) fails the same way:
+    no float deadline can represent it, so ``Thread.join`` could never be
+    given it as a timeout, and it belongs in the rejection rather than an
+    ``OverflowError`` from the finite check itself.
     """
-    if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+    if isinstance(timeout, bool) or not _finite_float(timeout) or timeout <= 0:
         raise ValueError(
             f"timeout must be a positive finite number of seconds; got {timeout!r}. "
             "A deadline of 0 or less aborts the POST before anything is sent, so "
