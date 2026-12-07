@@ -122,6 +122,18 @@ class TokenRunawayDetector:
             raise ValueError(
                 f"warn_fraction must be within (0, 1]; got {self.warn_fraction!r}"
             )
+        # Mirrors the sample-count floor for the warm-up gate (issue #953):
+        # explicit kwargs skip Config validation, and a zero/negative floor
+        # freezes the CUSUM baseline on the first sample or with no samples
+        # at all, silently changing detector behaviour for a caller typo.
+        if (
+            isinstance(self.min_samples, bool)
+            or not isinstance(self.min_samples, int)
+            or self.min_samples < 1
+        ):
+            raise ValueError(
+                f"min_samples must be a positive integer; got {self.min_samples!r}"
+            )
         # Mirrors Config._validated_cusum_slack (issue #421): direct construction
         # with explicit kwargs skips the Config check, hence the duplicate guard
         # here. A negative slack adds |k| to the accumulator every scored step
