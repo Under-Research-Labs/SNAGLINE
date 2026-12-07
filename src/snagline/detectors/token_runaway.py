@@ -96,6 +96,26 @@ class TokenRunawayDetector:
             if warn_fraction is not None
             else cfg.token_budget_warn_fraction
         )
+        # Config validates its own fields; explicit kwargs skip that check, so
+        # guard the types here (issue #928). A bool or fractional budget is
+        # stored verbatim and compared against int token counts, and a bool
+        # warn_fraction passes the finite check below and arms an
+        # always-firing warning.
+        for label, value in (
+            ("min_samples", min_samples),
+            ("budget_total_tokens", budget_total_tokens),
+        ):
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{label} must be an integer, got {value!r}")
+        if warn_fraction is not None and (
+            isinstance(warn_fraction, bool)
+            or not isinstance(warn_fraction, (int, float))
+        ):
+            raise ValueError(
+                f"warn_fraction must be a real number, got {warn_fraction!r}"
+            )
         # Mirrors Config._validated_token_runaway (issue #317): direct
         # construction with explicit kwargs skips the Config check, hence the
         # duplicate guard here. A zero/negative budget breaches on the first
