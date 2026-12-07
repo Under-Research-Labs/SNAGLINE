@@ -324,6 +324,17 @@ class LatencyAnomalyDetector:
         # alone and storms healthy traffic (measured: 20 risks in 30 steps on a
         # perfectly constant 100 ms latency). ``0`` is fine -- no slack.
         _validate_cusum_bars(self.k, self.h)
+        # The warm-up gate freezes the CUSUM baseline once the sample count
+        # reaches this knob, so zero freezes on the first sample and a
+        # negative value freezes with no samples at all (issue #954).
+        if (
+            isinstance(self.min_samples, bool)
+            or not isinstance(self.min_samples, int)
+            or self.min_samples < 1
+        ):
+            raise ValueError(
+                f"min_samples must be a positive integer; got {self.min_samples!r}"
+            )
 
     def observe(self, event: StepEvent) -> FailureRisk | None:
         if not has_valid_timestamp(event, self.name):

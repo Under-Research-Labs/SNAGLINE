@@ -287,3 +287,17 @@ def test_direct_cusum_k_and_h_must_be_finite_and_in_range(
     cls = LatencyAnomalyDetector if detector == "latency" else TokenRunawayDetector
     with pytest.raises(ValueError, match=r"^[kh] must be"):
         cls(**kwargs)  # type: ignore[arg-type]
+
+
+def test_min_samples_zero_or_negative_is_rejected() -> None:
+    """Issue #954: a zero/negative sample-count floor freezes the CUSUM
+    baseline on the first sample (or with no samples at all) instead of
+    waiting out the warm-up — a caller typo, not a tuning choice."""
+    for bad in (0, -1, -100):
+        with pytest.raises(ValueError, match="min_samples"):
+            LatencyAnomalyDetector(min_samples=bad)
+
+
+def test_min_samples_positive_integer_still_constructs() -> None:
+    d = LatencyAnomalyDetector(min_samples=1)
+    assert d.min_samples == 1
