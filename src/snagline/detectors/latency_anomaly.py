@@ -337,8 +337,15 @@ class LatencyAnomalyDetector:
         # to catch (issue #350). Inf is the mirror image: cusum becomes Inf and
         # the detector alarms on every step. Drop the sample like a missing
         # one, so warm-up is not satisfied by garbage either.
+        #
+        # A ``bool`` is an ``int`` subclass, so ``True`` passed the finite
+        # check and was learned as a real 1.0 ms sample -- enough bool-latency
+        # events froze the baseline at mu0 = 1.0, satisfying warm-up with
+        # garbage evidence (issue #902). A bool latency is an adapter bug, not
+        # evidence about the tool, so it joins the rejection ahead of the
+        # finite check; ``False`` was already dropped as the 0 it folds to.
         latency = event.latency_ms
-        if not math.isfinite(latency) or latency < 0:
+        if isinstance(latency, bool) or not math.isfinite(latency) or latency < 0:
             logger.debug(
                 "snagline: latency_anomaly ignoring unusable latency_ms %r", latency
             )

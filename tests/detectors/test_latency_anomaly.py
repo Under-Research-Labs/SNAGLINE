@@ -261,6 +261,28 @@ def test_seeding_gate_uses_latency_count_not_count():
     assert state.n == 1
 
 
+def test_bool_latency_is_dropped_as_unusable():
+    # ``bool`` is an ``int`` subclass, so ``True`` passed the finite check and
+    # was learned as a real 1.0 ms sample -- enough bool events froze the
+    # baseline at mu0 = 1.0, satisfying warm-up with garbage evidence (issue
+    # #902). Bool latencies join the non-finite/negative rejection: no
+    # warm-up sample is consumed and no state key is even created.
+    d = LatencyAnomalyDetector(
+        min_samples=3, k=0.5, h=1.0, sigma_floor_abs=1.0, sigma_floor_rel=0.01
+    )
+    for i in range(1, 5):
+        d.observe(_event(i, True))
+    assert ("ep", "search") not in d._states
+    # A valid sample still opens the key and counts normally afterwards.
+    d.observe(_event(5, 12.0))
+    assert d._states[("ep", "search")].n == 1
+    # ``False`` folds to 0.0 and was already dropped by the negative check;
+    # pin it stays dropped alongside ``True``.
+    for i in range(6, 9):
+        d.observe(_event(i, False))
+    assert d._states[("ep", "search")].n == 1
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
