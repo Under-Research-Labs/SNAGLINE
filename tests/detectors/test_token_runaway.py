@@ -383,3 +383,13 @@ def test_load_state_accepts_a_mid_warmup_snapshot():
     # starting over.
     _run(d2, [_event(i, 500) for i in range(2, 5)])
     assert d2._states["ep"].frozen
+
+
+def test_nonpositive_min_samples_is_rejected():
+    """Issue #953: an explicit min_samples below 1 froze the warm-up baseline
+    on the first sample (0) or before any sample (negative)."""
+    for value in (0, -1):
+        with pytest.raises(ValueError, match="min_samples"):
+            TokenRunawayDetector(min_samples=value)
+    assert TokenRunawayDetector(min_samples=5).min_samples == 5
+    assert TokenRunawayDetector().min_samples >= 1

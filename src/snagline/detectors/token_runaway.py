@@ -113,6 +113,11 @@ class TokenRunawayDetector:
         # duplicate guard here. A zero/negative budget breaches on the first
         # token-bearing step, and a warn_fraction outside (0, 1] either fires
         # the warning unconditionally or makes it unreachable.
+        # Explicit kwargs skip Config validation. A min_samples below 1 makes the
+        # warm-up gate freeze the baseline on the first sample (0) or before any
+        # sample (negative), so treat it as a caller error like the other knobs.
+        if min_samples is not None and min_samples < 1:
+            raise ValueError(f"min_samples must be at least 1; got {min_samples!r}")
         if self.budget is not None and self.budget <= 0:
             raise ValueError(
                 "budget_total_tokens must be positive when set (None disables "
