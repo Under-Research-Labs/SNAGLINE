@@ -239,3 +239,13 @@ def test_security_scoring_known_severity_does_not_warn(caplog):
     with caplog.at_level(logging.WARNING, logger="snagline"):
         _finding_impact(engine, "medium")
     assert not caplog.records
+
+
+def test_security_scoring_accepts_integer_thresholds():
+    """Issue #983: integer thresholds and sensitivities must be accepted."""
+    engine = SecurityScoringEngine(
+        ask_threshold=50,
+        deny_threshold=80,
+    )
+    assert engine.ask_threshold == 50.0
+    assert engine.deny_threshold == 80.0
