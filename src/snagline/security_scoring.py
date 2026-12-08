@@ -100,6 +100,8 @@ FINDING_SEVERITY_IMPACTS: dict[str, float] = {
 
 def _validate_sensitivity(value: float, label: str) -> float:
     """Validate that a baseline sensitivity is finite and within [0.0, 100.0]."""
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be a number, not bool (got {value!r})")
     parsed = float(value)
     if not math.isfinite(parsed):
         raise ValueError(f"{label} must be finite, got {value!r}")
@@ -119,6 +121,10 @@ class SecurityScoringEngine:
         unknown_tool_sensitivity: float = 25.0,
         fail_closed: bool = False,
     ) -> None:
+        if isinstance(ask_threshold, bool) or isinstance(deny_threshold, bool):
+            raise ValueError(
+                f"Thresholds must be numbers, not bool (got ask={ask_threshold!r}, deny={deny_threshold!r})"
+            )
         if not (0.0 <= ask_threshold <= deny_threshold <= 100.0):
             raise ValueError(
                 f"Invalid thresholds: expected 0 <= ask ({ask_threshold}) <= deny ({deny_threshold}) <= 100"
