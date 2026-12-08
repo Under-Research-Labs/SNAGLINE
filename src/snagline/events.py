@@ -152,15 +152,28 @@ def _clear_signature_cache() -> None:
 # (issue #1003).
 _VOLATILE_SIGNATURE_KEYS = frozenset({"id", "run_id", "runId"})
 
+# Keys that mark a mapping as a framework message/run envelope rather than a
+# user tool-argument mapping. With ``preserve_keys=True`` (tool arguments),
+# business ids must survive, but a nested envelope's generated ids still
+# change nothing about the logical action, so envelope-shaped mappings keep
+# the volatile-key stripping even then (issue #1003 review).
+_ENVELOPE_MARKER_KEYS = frozenset({"content", "type", "tool_calls", "kwargs"})
+
+
+def _is_framework_envelope(value: dict) -> bool:
+    keys = value.keys()
+    return bool(_VOLATILE_SIGNATURE_KEYS & keys) and bool(_ENVELOPE_MARKER_KEYS & keys)
+
 
 def _stable_signature_value(value: Any, *, preserve_keys: bool = False) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, dict):
+        strip_volatile = not preserve_keys or _is_framework_envelope(value)
         return {
             str(key): _stable_signature_value(value[key], preserve_keys=preserve_keys)
             for key in sorted(value, key=str)
-            if preserve_keys or key not in _VOLATILE_SIGNATURE_KEYS
+            if not strip_volatile or key not in _VOLATILE_SIGNATURE_KEYS
         }
     if isinstance(value, (list, tuple)):
         return [

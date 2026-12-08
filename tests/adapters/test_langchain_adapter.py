@@ -128,7 +128,8 @@ def test_agent_action_keeps_business_id_arguments_in_signature() -> None:
     # Issue #1003: tool-input keys named id/run_id/runId are business data,
     # not framework metadata. Stripping them collapsed
     # fetch_record(id="record-0") and fetch_record(id="record-1") into one
-    # plan-step signature and raised a false loop risk.
+    # plan-step signature and raised a false loop risk. Same run_id for all
+    # three actions so only the business id varies.
     mon = _monitor()
     h = SnaglineCallbackHandler(mon, "ep1")
     for i in range(3):
@@ -138,10 +139,55 @@ def test_agent_action_keeps_business_id_arguments_in_signature() -> None:
                 (),
                 {"tool": "fetch_record", "tool_input": {"id": f"record-{i}"}},
             )(),
-            run_id=f"r{i}",
+            run_id="r1",
         )
     signatures = [e.action_signature for e in mon.events]
     assert len(set(signatures)) == 3
+
+
+def test_agent_action_normalizes_nested_framework_envelope_ids() -> None:
+    # Issue #1003 review: with keys preserved, a nested framework envelope
+    # (a mapping with an id plus envelope markers like content/type) must
+    # still have its generated ids normalized, or repeated logical actions
+    # would stop matching and loop detection would miss them.
+    mon = _monitor()
+    h = SnaglineCallbackHandler(mon, "ep1")
+    for i in range(3):
+        h.on_agent_action(
+            type(
+                "A",
+                (),
+                {
+                    "tool": "fetch_record",
+                    "tool_input": {
+                        "id": "record-0",
+                        "message": {
+                            "id": f"generated-{i}",
+                            "type": "human",
+                            "content": "same logical payload",
+                        },
+                    },
+                },
+            )(),
+            run_id="r1",
+        )
+    signatures = [e.action_signature for e in mon.events]
+    assert len(set(signatures)) == 1
+
+
+def test_tool_start_inputs_fallback_preserves_business_id_keys() -> None:
+    # When LangChain hands no input string, the inputs mapping is the
+    # signature source; business ids in it must stay distinct (issue #1003).
+    signatures = []
+    for i in range(2):
+        mon = _monitor()
+        h = SnaglineCallbackHandler(mon, "ep1")
+        h.on_tool_start(
+            {"name": "fetch_record"}, "", inputs={"id": f"record-{i}"}, run_id="r1"
+        )
+        h.on_tool_end("ok", run_id="r1")
+        signatures.extend(e.action_signature for e in mon.events)
+    assert signatures[0] != signatures[1]
 
 
 def test_stable_signature_text_still_strips_framework_ids_by_default() -> None:
