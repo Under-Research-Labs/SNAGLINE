@@ -548,6 +548,21 @@ def _validated_window_thresholds(cfg: Config) -> None:
                 f"many flagged steps inside a window of {cascade_limit}, which can "
                 "never hold, so the detector would never fire on any input"
             )
+    # Issue #986: both period knobs are range bounds for ``_minimal_period``,
+    # and ``LoopDetector`` clamps each end up to 1 before the scan. A 0, a
+    # negative, or a bool therefore never reaches the detector as written: it
+    # silently becomes a period-1 scan, not the band the operator configured.
+    # Check the type and floor ahead of the window-fit comparisons below, which
+    # assume a real integer period.
+    if cfg.loop_cycle_enabled:
+        for name in ("loop_cycle_min_period", "loop_cycle_max_period"):
+            value = getattr(cfg, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(
+                    f"{name} must be an integer >= 1; got {value!r}. The period "
+                    "band indexes step history, so the detector coerces anything "
+                    "below 1 up to 1 and the configured value never takes effect"
+                )
     # Cycle mode is off by default; its window only has to be reachable when
     # the scan is actually enabled.
     if (
