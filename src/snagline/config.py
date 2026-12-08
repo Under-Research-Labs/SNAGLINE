@@ -377,12 +377,14 @@ def _validated_episode_ttl(cfg: Config) -> None:
         raise ValueError(f"episode_ttl_seconds must be a positive number; got {val!r}")
     if not math.isfinite(val):
         raise ValueError(f"episode_ttl_seconds must be finite; got {val!r}")
-    if val <= 0:
-        raise ValueError(f"episode_ttl_seconds must be positive; got {val!r}")
+    if val < 0:
+        raise ValueError(f"episode_ttl_seconds must be non-negative; got {val!r}")
 
 
 def _validated_cycle_periods(cfg: Config) -> None:
     """Reject invalid ``loop_cycle_min_period`` and ``loop_cycle_max_period`` (issue #986)."""
+    if not cfg.loop_cycle_enabled:
+        return
     for name, val in [
         ("loop_cycle_min_period", cfg.loop_cycle_min_period),
         ("loop_cycle_max_period", cfg.loop_cycle_max_period),
@@ -1218,9 +1220,9 @@ class Config:
         _validated_cusum_slack(self)
         # Issue #436: a count threshold wider than its window is unreachable on
         # every input, which silently disables the detector the same way.
+        _validated_cycle_periods(self)
         _validated_window_thresholds(self)
         _validated_episode_ttl(self)
-        _validated_cycle_periods(self)
 
     # --- 12-factor configuration (project.md §5.4, ATTACH_ANY_SYSTEM P0) -----
     @classmethod
@@ -1439,7 +1441,7 @@ class Config:
         # Same re-validation for the count-vs-window pairs (issue #436):
         # loop_repeat_threshold=99 must abort startup with a clear error, not
         # install a loop detector that can never fire on any input.
+        _validated_cycle_periods(cfg)
         _validated_window_thresholds(cfg)
         _validated_episode_ttl(cfg)
-        _validated_cycle_periods(cfg)
         return cfg
