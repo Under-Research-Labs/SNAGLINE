@@ -54,7 +54,7 @@ class TestEpisodeTtlValidation:
 
     def test_rejects_string(self) -> None:
         with pytest.raises(ValueError, match="must be a positive number"):
-            Config(episode_ttl_seconds="300")
+            Config(episode_ttl_seconds="300")  # type: ignore[arg-type]
 
     def test_resolve_rejects_negative(self) -> None:
         with pytest.raises(ValueError, match="must be non-negative"):
@@ -124,7 +124,7 @@ class TestCyclePeriodValidation:
 
     def test_rejects_fractional_min_period(self) -> None:
         with pytest.raises(ValueError, match="must be a positive integer"):
-            Config(loop_cycle_enabled=True, loop_cycle_min_period=2.5)
+            Config(loop_cycle_enabled=True, loop_cycle_min_period=2.5)  # type: ignore[arg-type]
 
     def test_cycle_disabled_accepts_invalid_periods(self) -> None:
         cfg = Config(loop_cycle_enabled=False, loop_cycle_min_period=0)
@@ -132,4 +132,4 @@ class TestCyclePeriodValidation:
 
     def test_rejects_string_min_period(self) -> None:
         with pytest.raises(ValueError, match="must be a positive integer"):
-            Config(loop_cycle_enabled=True, loop_cycle_min_period="2")
+            Config(loop_cycle_enabled=True, loop_cycle_min_period="2")  # type: ignore[arg-type]
