@@ -229,7 +229,11 @@ class SnaglineCallbackHandler(BaseCallbackHandler):
             "type": "tool_call",
             "tool": name,
             "args": input_str
-            or ("" if inputs is None else stable_signature_text(inputs)),
+            or (
+                ""
+                if inputs is None
+                else stable_signature_text(inputs, preserve_keys=True)
+            ),
         }
 
     def on_tool_end(
@@ -332,7 +336,9 @@ class SnaglineCallbackHandler(BaseCallbackHandler):
         self._emit(
             "plan_step",
             tool,
-            args="" if tool_input is None else stable_signature_text(tool_input),
+            args=""
+            if tool_input is None
+            else stable_signature_text(tool_input, preserve_keys=True),
         )
 
     def on_agent_finish(

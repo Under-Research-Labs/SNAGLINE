@@ -124,6 +124,38 @@ def test_agent_action_and_finish_emit_plan_steps() -> None:
     assert mon.events[0].tool_name == "lookup"
 
 
+def test_agent_action_keeps_business_id_arguments_in_signature() -> None:
+    # Issue #1003: tool-input keys named id/run_id/runId are business data,
+    # not framework metadata. Stripping them collapsed
+    # fetch_record(id="record-0") and fetch_record(id="record-1") into one
+    # plan-step signature and raised a false loop risk.
+    mon = _monitor()
+    h = SnaglineCallbackHandler(mon, "ep1")
+    for i in range(3):
+        h.on_agent_action(
+            type(
+                "A",
+                (),
+                {"tool": "fetch_record", "tool_input": {"id": f"record-{i}"}},
+            )(),
+            run_id=f"r{i}",
+        )
+    signatures = [e.action_signature for e in mon.events]
+    assert len(set(signatures)) == 3
+
+
+def test_stable_signature_text_still_strips_framework_ids_by_default() -> None:
+    # Issue #853 must keep working: message-envelope ids stay volatile.
+    from snagline.events import stable_signature_text
+
+    assert stable_signature_text({"id": "run-1", "content": "hi"}) == (
+        stable_signature_text({"id": "run-2", "content": "hi"})
+    )
+    assert stable_signature_text(
+        {"id": "record-0"}, preserve_keys=True
+    ) != stable_signature_text({"id": "record-1"}, preserve_keys=True)
+
+
 def test_chat_model_start_signature_ignores_message_ids() -> None:
     # Issue #853: identical prompts with different per-message ids (the
     # langchain-core 1.9 repr shape) must keep one signature so the loop

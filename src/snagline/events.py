@@ -146,23 +146,34 @@ def _clear_signature_cache() -> None:
 # Keys that identify one object instance or run, never the logical action.
 # langchain-core 1.9 puts a fresh ``id`` on every message and includes it in
 # the message repr, so hashing ``str(messages)`` gave every repeated prompt a
-# unique signature and defeated loop detection (issue #853).
+# unique signature and defeated loop detection (issue #853). They are only
+# stripped from framework envelopes; user tool arguments keep every key, so
+# business identifiers like ``id="record-0"`` stay part of the signature
+# (issue #1003).
 _VOLATILE_SIGNATURE_KEYS = frozenset({"id", "run_id", "runId"})
 
 
-def _stable_signature_value(value: Any) -> Any:
+def _stable_signature_value(value: Any, *, preserve_keys: bool = False) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, dict):
         return {
-            str(key): _stable_signature_value(value[key])
+            str(key): _stable_signature_value(value[key], preserve_keys=preserve_keys)
             for key in sorted(value, key=str)
-            if key not in _VOLATILE_SIGNATURE_KEYS
+            if preserve_keys or key not in _VOLATILE_SIGNATURE_KEYS
         }
     if isinstance(value, (list, tuple)):
-        return [_stable_signature_value(item) for item in value]
+        return [
+            _stable_signature_value(item, preserve_keys=preserve_keys) for item in value
+        ]
     if isinstance(value, (set, frozenset)):
-        return sorted((_stable_signature_value(item) for item in value), key=repr)
+        return sorted(
+            (
+                _stable_signature_value(item, preserve_keys=preserve_keys)
+                for item in value
+            ),
+            key=repr,
+        )
     # Message-like objects (duck-typed, no framework import): keep only the
     # semantic role and content, never the object's repr, which may carry a
     # volatile per-instance id.
@@ -171,28 +182,34 @@ def _stable_signature_value(value: Any) -> Any:
     if content is not None and isinstance(message_type, str):
         stable: dict[str, Any] = {
             "type": message_type,
-            "content": _stable_signature_value(content),
+            "content": _stable_signature_value(content, preserve_keys=preserve_keys),
         }
         name = getattr(value, "name", None)
         if name:
             stable["name"] = name
         tool_calls = getattr(value, "tool_calls", None)
         if tool_calls:
-            stable["tool_calls"] = _stable_signature_value(tool_calls)
+            stable["tool_calls"] = _stable_signature_value(
+                tool_calls, preserve_keys=preserve_keys
+            )
         return stable
     return str(value)
 
 
-def stable_signature_text(value: Any) -> str:
+def stable_signature_text(value: Any, *, preserve_keys: bool = False) -> str:
     """Serialize ``value`` for ``make_signature`` without volatile ids.
 
     Converts nested messages, content blocks, and mappings to a canonical
     JSON string with instance/run identifiers removed and keys sorted, so
     two logically identical calls produce identical text (issue #853).
     Plain strings pass through the same normalization as nested content.
+
+    Pass ``preserve_keys=True`` for user tool arguments: their keys are
+    business data, not framework metadata, so ``{"id": "record-0"}`` and
+    ``{"id": "record-1"}`` must keep distinct signatures (issue #1003).
     """
     return json.dumps(
-        _stable_signature_value(value),
+        _stable_signature_value(value, preserve_keys=preserve_keys),
         ensure_ascii=False,
         sort_keys=True,
         default=str,
