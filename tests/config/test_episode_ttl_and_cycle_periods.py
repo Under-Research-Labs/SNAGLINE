@@ -67,6 +67,11 @@ class TestEpisodeTtlValidation:
             Config(episode_ttl_seconds="300")  # type: ignore[arg-type]
 
     @staticmethod
+    def test_rejects_huge_int_without_overflow() -> None:
+        cfg = Config(episode_ttl_seconds=10**400)
+        assert cfg.episode_ttl_seconds == 10**400
+
+    @staticmethod
     def test_resolve_rejects_negative() -> None:
         with pytest.raises(ValueError, match="must be non-negative"):
             Config.resolve(

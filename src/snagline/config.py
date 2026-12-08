@@ -375,7 +375,7 @@ def _validated_episode_ttl(cfg: Config) -> None:
         return
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"episode_ttl_seconds must be a positive number; got {val!r}")
-    if not math.isfinite(val):
+    if isinstance(val, float) and not math.isfinite(val):
         raise ValueError(f"episode_ttl_seconds must be finite; got {val!r}")
     if val < 0:
         raise ValueError(f"episode_ttl_seconds must be non-negative; got {val!r}")
