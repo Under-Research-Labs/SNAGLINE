@@ -149,3 +149,61 @@ def test_window_size_must_be_a_positive_integer(value: object) -> None:
 def test_repeat_threshold_must_be_a_positive_integer(value: object) -> None:
     with pytest.raises(ValueError, match="repeat_threshold"):
         LoopDetector(repeat_threshold=value)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("value", ["not-callable", 42, object()])
+def test_non_callable_normalizer_rejected_at_construction(value: object) -> None:
+    with pytest.raises(ValueError, match="normalizer"):
+        LoopDetector(
+            window_size=5,
+            repeat_threshold=3,
+            normalizer=value,  # type: ignore[arg-type]
+        )
+
+
+def test_callable_normalizer_plain_mode_still_fires() -> None:
+    d = LoopDetector(window_size=5, repeat_threshold=3, normalizer=lambda s: s)
+    risks = []
+    for i, s in enumerate([_sig(1), _sig(2), _sig(1), _sig(1), _sig(1)]):
+        r = d.observe(_event(i, s))
+        if r is not None:
+            risks.append(r)
+    assert risks, "expected at least one loop risk"
+    assert all(r.trigger == "loop" for r in risks)
+
+
+def test_callable_normalizer_hardened_mode_still_fires() -> None:
+    from snagline.config import Config
+
+    # A collapsing normalizer: every distinct raw signature maps to one key,
+    # so only the near-duplicate path can trip (the plain path sees unique
+    # signatures and stays silent).
+    d = LoopDetector(
+        window_size=5,
+        repeat_threshold=3,
+        config=Config(loop_near_duplicate_enabled=True),
+        normalizer=lambda s: "same-key",
+    )
+    risks = []
+    for i, s in enumerate([_sig(1), _sig(2), _sig(3), _sig(4), _sig(5)]):
+        r = d.observe(_event(i, s))
+        if r is not None:
+            risks.append(r)
+    assert risks, "expected at least one risk in hardened mode"
+    assert any(r.trigger == "near_duplicate_loop" for r in risks)
+
+
+def test_default_normalizer_hardened_mode_still_fires() -> None:
+    from snagline.config import Config
+
+    d = LoopDetector(
+        window_size=5,
+        repeat_threshold=3,
+        config=Config(loop_near_duplicate_enabled=True),
+    )
+    risks = []
+    for i, s in enumerate([_sig(1), _sig(2), _sig(1), _sig(1), _sig(1)]):
+        r = d.observe(_event(i, s))
+        if r is not None:
+            risks.append(r)
+    assert risks, "expected at least one risk with the default normalizer"
