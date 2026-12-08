@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 import time
 
+import pytest
+
 from snagline.sinks.heartbeat import HeartbeatSink
 
 
@@ -55,3 +57,25 @@ def test_no_content_ever_written(tmp_path) -> None:
     hb_path = tmp_path / "hb"
     HeartbeatSink(str(hb_path)).touch()
     assert hb_path.read_bytes() == b""
+
+
+@pytest.mark.parametrize("bad", [None, "", 42])
+def test_invalid_path_type_rejected_at_construction(bad: object) -> None:
+    with pytest.raises(ValueError, match="path"):
+        HeartbeatSink(bad)  # type: ignore[arg-type]
+
+
+def test_empty_pathlike_rejected_at_construction() -> None:
+    class EmptyPath:
+        def __fspath__(self) -> str:
+            return ""
+
+    with pytest.raises(ValueError, match="path"):
+        HeartbeatSink(EmptyPath())
+
+
+def test_pathlike_path_accepts_and_touches(tmp_path) -> None:
+    hb_path = tmp_path / "hb"
+    hb = HeartbeatSink(hb_path)
+    hb.touch()
+    assert hb_path.exists()

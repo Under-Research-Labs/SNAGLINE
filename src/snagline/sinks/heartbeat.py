@@ -48,7 +48,15 @@ class HeartbeatSink:
     anyway, so the object may also sit in a sinks list without harm.
     """
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str | os.PathLike[str]) -> None:
+        # A None, empty, or non-path path is a setup-time programming error,
+        # not a filesystem condition: a silently dead heartbeat is worse than
+        # a loud construction failure, because no supervisor ever notices the
+        # silence it was meant to detect (issue #956).
+        if not isinstance(path, (str, os.PathLike)) or os.fspath(path) == "":
+            raise ValueError(
+                f"path must be a non-empty string or path-like object, got {path!r}"
+            )
         self._path = path
         self._fault_logged = False
 
