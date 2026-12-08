@@ -368,6 +368,36 @@ def validate_min_severity(value: float) -> None:
         raise ValueError(f"min_severity_for_halt must be within [0, 1]; got {value!r}")
 
 
+def _validated_episode_ttl(cfg: Config) -> None:
+    """Reject non-positive, non-finite, or bool ``episode_ttl_seconds`` (issue #984)."""
+    val = cfg.episode_ttl_seconds
+    if val is None:
+        return
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"episode_ttl_seconds must be a positive number; got {val!r}")
+    if not math.isfinite(val):
+        raise ValueError(f"episode_ttl_seconds must be finite; got {val!r}")
+    if val <= 0:
+        raise ValueError(f"episode_ttl_seconds must be positive; got {val!r}")
+
+
+def _validated_cycle_periods(cfg: Config) -> None:
+    """Reject invalid ``loop_cycle_min_period`` and ``loop_cycle_max_period`` (issue #986)."""
+    for name, val in [
+        ("loop_cycle_min_period", cfg.loop_cycle_min_period),
+        ("loop_cycle_max_period", cfg.loop_cycle_max_period),
+    ]:
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise ValueError(f"{name} must be a positive integer; got {val!r}")
+        if val < 1:
+            raise ValueError(f"{name} must be >= 1; got {val!r}")
+    if cfg.loop_cycle_max_period < cfg.loop_cycle_min_period:
+        raise ValueError(
+            f"loop_cycle_max_period ({cfg.loop_cycle_max_period!r}) must be >= "
+            f"loop_cycle_min_period ({cfg.loop_cycle_min_period!r})"
+        )
+
+
 def validate_policy(value: str) -> str:
     """Normalize and validate a ``policy`` value; raise when invalid.
 
@@ -1189,6 +1219,8 @@ class Config:
         # Issue #436: a count threshold wider than its window is unreachable on
         # every input, which silently disables the detector the same way.
         _validated_window_thresholds(self)
+        _validated_episode_ttl(self)
+        _validated_cycle_periods(self)
 
     # --- 12-factor configuration (project.md §5.4, ATTACH_ANY_SYSTEM P0) -----
     @classmethod
@@ -1408,4 +1440,6 @@ class Config:
         # loop_repeat_threshold=99 must abort startup with a clear error, not
         # install a loop detector that can never fire on any input.
         _validated_window_thresholds(cfg)
+        _validated_episode_ttl(cfg)
+        _validated_cycle_periods(cfg)
         return cfg
