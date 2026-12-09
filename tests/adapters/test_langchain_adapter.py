@@ -175,6 +175,52 @@ def test_agent_action_normalizes_nested_framework_envelope_ids() -> None:
     assert len(set(signatures)) == 1
 
 
+def test_agent_action_keeps_business_ids_named_like_generic_keys() -> None:
+    # Issue #1003 review follow-up: an ordinary tool argument named "type" is
+    # business data, not a framework marker. Treating
+    # {"id": "record-0", "type": "invoice"} as an envelope stripped the id and
+    # collapsed every record read into one plan signature.
+    mon = _monitor()
+    h = SnaglineCallbackHandler(mon, "ep1")
+    for i in range(3):
+        h.on_agent_action(
+            type(
+                "A",
+                (),
+                {
+                    "tool": "fetch_record",
+                    "tool_input": {"id": f"record-{i}", "type": "invoice"},
+                },
+            )(),
+            run_id="r1",
+        )
+    signatures = [e.action_signature for e in mon.events]
+    assert len(set(signatures)) == 3
+
+
+def test_envelope_boundary_is_framework_specific() -> None:
+    from snagline.events import stable_signature_text
+
+    # Business mappings that borrow a generic key keep their identifiers...
+    assert stable_signature_text(
+        {"id": "record-0", "type": "invoice"}, preserve_keys=True
+    ) != stable_signature_text(
+        {"id": "record-1", "type": "invoice"}, preserve_keys=True
+    )
+    # ...while real framework envelopes still normalise generated ids, whether
+    # they are recognised by their message role or by a structural key.
+    assert stable_signature_text(
+        {"id": "gen-0", "type": "human", "content": "same"}, preserve_keys=True
+    ) == stable_signature_text(
+        {"id": "gen-1", "type": "human", "content": "same"}, preserve_keys=True
+    )
+    assert stable_signature_text(
+        {"id": "gen-0", "type": "custom", "tool_calls": []}, preserve_keys=True
+    ) == stable_signature_text(
+        {"id": "gen-1", "type": "custom", "tool_calls": []}, preserve_keys=True
+    )
+
+
 def test_tool_start_inputs_fallback_preserves_business_id_keys() -> None:
     # When LangChain hands no input string, the inputs mapping is the
     # signature source; business ids in it must stay distinct (issue #1003).

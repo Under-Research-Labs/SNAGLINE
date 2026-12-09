@@ -157,12 +157,48 @@ _VOLATILE_SIGNATURE_KEYS = frozenset({"id", "run_id", "runId"})
 # business ids must survive, but a nested envelope's generated ids still
 # change nothing about the logical action, so envelope-shaped mappings keep
 # the volatile-key stripping even then (issue #1003 review).
-_ENVELOPE_MARKER_KEYS = frozenset({"content", "type", "tool_calls", "kwargs"})
+#
+# The shape has to be framework-specific. A mapping that merely carries a
+# generic key such as ``type`` is ordinary business data -- a record lookup
+# taking ``{"id": "record-0", "type": "invoice"}`` -- and stripping its id
+# collapsed every record into one signature (issue #1003 review follow-up).
+_FRAMEWORK_MESSAGE_ROLES = frozenset(
+    {
+        "human",
+        "ai",
+        "system",
+        "developer",
+        "tool",
+        "function",
+        "chat",
+        "generic",
+        "remove",
+    }
+)
+
+# Structural keys only framework objects carry; any of them plus an identifier
+# makes a mapping an envelope even when its role is a custom string.
+_ENVELOPE_STRUCTURE_KEYS = frozenset(
+    {
+        "additional_kwargs",
+        "response_metadata",
+        "usage_metadata",
+        "tool_call_id",
+        "tool_calls",
+        "kwargs",
+        "generations",
+        "llm_output",
+    }
+)
 
 
 def _is_framework_envelope(value: dict) -> bool:
-    keys = value.keys()
-    return bool(_VOLATILE_SIGNATURE_KEYS & keys) and bool(_ENVELOPE_MARKER_KEYS & keys)
+    if not _VOLATILE_SIGNATURE_KEYS & value.keys():
+        return False
+    if _ENVELOPE_STRUCTURE_KEYS & value.keys():
+        return True
+    role = value.get("type")
+    return isinstance(role, str) and role in _FRAMEWORK_MESSAGE_ROLES
 
 
 def _stable_signature_value(value: Any, *, preserve_keys: bool = False) -> Any:
