@@ -1,4 +1,6 @@
 import logging
+from decimal import Decimal
+from types import MappingProxyType
 
 import pytest
 
@@ -203,6 +205,67 @@ def test_security_scoring_rejects_bool_thresholds_and_sensitivities():
         SecurityScoringEngine(unknown_tool_sensitivity=True)
     with pytest.raises(ValueError, match="not bool"):
         SecurityScoringEngine(tool_sensitivities={"bash": False})
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["40", b"40", bytearray(b"40"), None, object(), [40], {"ask": 40}],
+)
+def test_security_scoring_rejects_non_numeric_thresholds(bad):
+    """Issue #1008: a non-numeric threshold reached the chained comparison and
+    raised TypeError instead of the ValueError every invalid value gets."""
+    with pytest.raises(ValueError, match="ask_threshold must be a number"):
+        SecurityScoringEngine(ask_threshold=bad)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="deny_threshold must be a number"):
+        SecurityScoringEngine(deny_threshold=bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", ["read", b"read", ["bash", 50], [], 0, 12.5])
+def test_security_scoring_rejects_non_mapping_tool_sensitivities(bad):
+    """Issue #1008: a bare string passed the truthiness test and hit .items()."""
+    with pytest.raises(ValueError, match="tool_sensitivities must be a mapping"):
+        SecurityScoringEngine(tool_sensitivities=bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", ["50", b"50", None, ["bash"]])
+@pytest.mark.parametrize("key", ["bash", "unknown_tool"])
+def test_security_scoring_rejects_non_numeric_sensitivities(key, bad):
+    """Coercing "50" to 50.0 was the outlier for this constructor; a numeric
+    string is a caller bug, so it fails like any other non-number."""
+    with pytest.raises(ValueError, match=f"{key}.* must be a number"):
+        SecurityScoringEngine(  # type: ignore[dict-item]
+            tool_sensitivities={key: bad}
+        )
+
+
+def test_security_scoring_rejects_non_string_sensitivity_keys():
+    """A non-str key is reported as the offending key, not as a value-range
+    error reached after .lower() would have blown up (issue #1008)."""
+    with pytest.raises(ValueError, match="tool_sensitivities keys must be str"):
+        SecurityScoringEngine(tool_sensitivities={1: 50})  # type: ignore[dict-item]
+    with pytest.raises(ValueError, match="tool_sensitivities keys must be str"):
+        SecurityScoringEngine(tool_sensitivities={1: 999})  # type: ignore[dict-item]
+
+
+def test_security_scoring_accepts_numeric_thresholds_and_mappings():
+    """Control: genuine numbers and genuine mappings keep working."""
+    engine = SecurityScoringEngine(ask_threshold=30, deny_threshold=70)
+    assert (engine.ask_threshold, engine.deny_threshold) == (30.0, 70.0)
+
+    engine = SecurityScoringEngine(
+        tool_sensitivities=MappingProxyType({"Read": 7.0, "bash": 36}),
+        unknown_tool_sensitivity=Decimal("25"),  # type: ignore[arg-type]
+    )
+    assert engine.tool_sensitivities["read"] == 7.0
+    assert engine.tool_sensitivities["bash"] == 36.0
+    assert engine.unknown_tool_sensitivity == 25.0
+    # None and an empty mapping both mean "keep the built-in defaults".
+    unset_engine = SecurityScoringEngine(tool_sensitivities=None)
+    assert unset_engine.tool_sensitivities["bash"] == 35.0
+    assert unset_engine.tool_sensitivities["read"] == 5.0
+    empty_engine = SecurityScoringEngine(tool_sensitivities={})
+    assert empty_engine.tool_sensitivities["bash"] == 35.0
+    assert empty_engine.tool_sensitivities["read"] == 5.0
 
 
 def _finding_impact(engine, severity):
