@@ -912,7 +912,7 @@ def _validate_no_bool_numeric_fields(cfg: Config) -> None:
     hints = get_type_hints(type(cfg))
     # Fields with dedicated validators that already reject bools with their
     # own messages (pinned by tests/test_enforcement_policy.py).
-    _dedicated = frozenset({"halt_timeout_s", "min_severity_for_halt"})
+    _dedicated = frozenset({"halt_timeout_s", "min_severity_for_halt", "loop_cycle_min_period", "loop_cycle_max_period"})
     for dataclass_field in fields(cfg):
         if dataclass_field.name in _dedicated:
             continue
