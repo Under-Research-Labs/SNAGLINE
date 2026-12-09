@@ -251,7 +251,7 @@ def test_security_scoring_accepts_integer_thresholds():
     assert engine.deny_threshold == 80.0
 
 
-@pytest.mark.parametrize("bad", ["40", b"40", None, object()])
+@pytest.mark.parametrize("bad", ["40", b"40", bytearray(b"40"), None, object(), 40j])
 def test_security_scoring_rejects_non_numeric_thresholds(bad):
     """Issue #1008: a threshold typo used to raise TypeError from the chained
     range comparison, so a caller's `except ValueError` guard missed it."""
@@ -289,3 +289,39 @@ def test_security_scoring_numeric_thresholds_and_mappings_are_unchanged():
         SecurityScoringEngine(ask_threshold=80.0, deny_threshold=40.0)
     with pytest.raises(ValueError, match="Invalid thresholds"):
         SecurityScoringEngine(ask_threshold=-5.0)
+
+
+def test_security_scoring_keeps_decimal_and_fraction_thresholds():
+    """Review of #1011: `numbers.Real` rejected Decimal, which worked before."""
+    from decimal import Decimal
+    from fractions import Fraction
+
+    engine = SecurityScoringEngine(
+        ask_threshold=Decimal("40"),  # type: ignore[arg-type]
+        deny_threshold=Fraction(151, 2),  # type: ignore[arg-type]
+    )
+    assert engine.ask_threshold == 40.0
+    assert engine.deny_threshold == 75.5
+    assert isinstance(engine.ask_threshold, float)
+    assert isinstance(engine.deny_threshold, float)
+
+
+def test_security_scoring_out_of_range_thresholds_raise_value_error():
+    """A threshold just above 100 must not round onto the boundary, and an int
+    too large for a float must raise ValueError, not OverflowError."""
+    from decimal import Decimal
+    from fractions import Fraction
+
+    just_above = Fraction(100 * 10**30 + 1, 10**30)
+    assert float(just_above) == 100.0
+    with pytest.raises(ValueError, match="Invalid thresholds"):
+        SecurityScoringEngine(deny_threshold=just_above)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Invalid thresholds"):
+        SecurityScoringEngine(deny_threshold=Decimal("100.0000000000000000001"))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="deny_threshold must be within"):
+        SecurityScoringEngine(deny_threshold=10**400)
+    with pytest.raises(ValueError, match="ask_threshold must be within"):
+        SecurityScoringEngine(ask_threshold=-(10**400))
+    for not_a_number in (float("nan"), Decimal("NaN")):
+        with pytest.raises(ValueError):
+            SecurityScoringEngine(ask_threshold=not_a_number)  # type: ignore[arg-type]

@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import logging
 import math
-import numbers
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -117,10 +116,20 @@ def _validate_threshold(value: object, label: str) -> float:
     A str, bytes, ``None`` or other non-number used to reach the chained
     range comparison below as-is and raise ``TypeError``, which a caller's
     ``except ValueError`` guard did not see (issue #1008).
+
+    ``float()`` decides what a number is, so ``Decimal`` and ``Fraction``
+    thresholds keep working as they did before the guard. The text types are
+    turned away first because ``float("40")`` would accept them.
     """
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+    if value is None or isinstance(value, (bool, str, bytes, bytearray)):
         raise ValueError(f"{label} must be a number; got {value!r}")
-    return float(value)
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except OverflowError:
+        # an int too large for a float: a number, but far outside [0, 100]
+        raise ValueError(f"{label} must be within [0, 100]; got {value!r}") from None
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} must be a number; got {value!r}") from None
 
 
 class SecurityScoringEngine:
@@ -140,7 +149,14 @@ class SecurityScoringEngine:
             )
         ask = _validate_threshold(ask_threshold, "ask_threshold")
         deny = _validate_threshold(deny_threshold, "deny_threshold")
-        if not (0.0 <= ask <= deny <= 100.0):
+        try:
+            # Compare the values as given, as before #1008: a Fraction a hair
+            # above 100 must not round onto the boundary and pass.
+            in_range = bool(0.0 <= ask_threshold <= deny_threshold <= 100.0)
+        except (TypeError, ArithmeticError):
+            # two exact types that do not compare (Decimal with Fraction), or Decimal("NaN")
+            in_range = 0.0 <= ask <= deny <= 100.0
+        if not in_range:
             raise ValueError(
                 f"Invalid thresholds: expected 0 <= ask ({ask_threshold}) <= deny ({deny_threshold}) <= 100"
             )
