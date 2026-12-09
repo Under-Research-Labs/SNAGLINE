@@ -294,6 +294,22 @@ def test_non_callable_model_loader_is_rejected_at_construction(loader: Any) -> N
         SemanticGoalDriftDetector(_profile([1.0, 0.0]), model_loader=loader)
 
 
+def test_falsy_callable_model_loader_is_kept() -> None:
+    # Review of #1012: ``model_loader or default`` replaced a callable object
+    # that happens to be falsy with the sentence-transformers default.
+    class EmptyRegistryLoader:
+        def __len__(self) -> int:
+            return 0
+
+        def __call__(self) -> None:
+            return None
+
+    loader = EmptyRegistryLoader()
+    assert not loader
+    det = SemanticGoalDriftDetector(_profile([1.0, 0.0]), model_loader=loader)
+    assert det._model_loader is loader
+
+
 def test_callable_and_default_model_loaders_still_work() -> None:
     # Controls: an injected loader stays untouched, and None keeps the lazy
     # sentence-transformers default (so a missing extra still fails at run time).

@@ -176,7 +176,11 @@ class SemanticGoalDriftDetector:
                 "snagline.drift.fit_semantic_baseline)"
             )
         self._embedder: Embedder | None = embedder
-        self._model_loader = model_loader or self._make_default_model_loader()
+        # ``is None``, not truthiness: a callable object can be falsy (one that
+        # defines ``__len__`` or ``__bool__``) and must not be swapped for the default.
+        self._model_loader = (
+            self._make_default_model_loader() if model_loader is None else model_loader
+        )
         # Explicit injection skips heavy setup entirely (also the test path);
         # otherwise resolve lazily exactly once on first use.
         self._resolved = embedder is not None
