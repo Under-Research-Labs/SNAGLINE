@@ -98,11 +98,36 @@ FINDING_SEVERITY_IMPACTS: dict[str, float] = {
 }
 
 
-def _validate_sensitivity(value: float, label: str) -> float:
-    """Validate that a baseline sensitivity is finite and within [0.0, 100.0]."""
+def _coerce_number(value: object, label: str) -> float:
+    """Return ``value`` as a float, rejecting anything that is not a number.
+
+    Before issue #1008 the first code to touch a threshold or sensitivity was
+    raw arithmetic: ``ask_threshold="40"`` died in the chained comparison with
+    ``TypeError``, and ``tool_sensitivities="read"`` died in ``.items()`` with
+    ``AttributeError``. Both are operator configuration mistakes, and the
+    contract of this constructor since #886/#914 is a ``ValueError`` naming the
+    parameter and the offending value for *every* invalid input.
+
+    ``float()`` coercion is deliberately not used as an escape hatch: a numeric
+    string is a caller bug, and silently accepting one is how the original hole
+    got in. ``bool`` is rejected first because it is an ``int`` subclass and
+    would otherwise pass as 0/1 (issue #983).
+    """
     if isinstance(value, bool):
         raise ValueError(f"{label} must be a number, not bool (got {value!r})")
-    parsed = float(value)
+    if value is None or isinstance(value, (str, bytes, bytearray)):
+        raise ValueError(f"{label} must be a number, got {value!r}")
+    try:
+        # Duck-typed on purpose: Decimal/Fraction and friends are numbers too,
+        # and anything that cannot be converted fails the except below.
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} must be a number, got {value!r}") from None
+
+
+def _validate_sensitivity(value: object, label: str) -> float:
+    """Validate that a baseline sensitivity is finite and within [0.0, 100.0]."""
+    parsed = _coerce_number(value, label)
     if not math.isfinite(parsed):
         raise ValueError(f"{label} must be finite, got {value!r}")
     if not (0.0 <= parsed <= 100.0):
@@ -121,16 +146,17 @@ class SecurityScoringEngine:
         unknown_tool_sensitivity: float = 25.0,
         fail_closed: bool = False,
     ) -> None:
-        if isinstance(ask_threshold, bool) or isinstance(deny_threshold, bool):
-            raise ValueError(
-                f"Thresholds must be numbers, not bool (got ask={ask_threshold!r}, deny={deny_threshold!r})"
-            )
-        if not (0.0 <= ask_threshold <= deny_threshold <= 100.0):
+        # Type-check each threshold on its own so a non-numeric value names the
+        # parameter it came from (issue #1008), then keep the ordering/range
+        # check separate so an inconsistent pair still reads as such.
+        ask = _coerce_number(ask_threshold, "ask_threshold")
+        deny = _coerce_number(deny_threshold, "deny_threshold")
+        if not (0.0 <= ask <= deny <= 100.0):
             raise ValueError(
                 f"Invalid thresholds: expected 0 <= ask ({ask_threshold}) <= deny ({deny_threshold}) <= 100"
             )
-        self.ask_threshold = float(ask_threshold)
-        self.deny_threshold = float(deny_threshold)
+        self.ask_threshold = ask
+        self.deny_threshold = deny
         # Reject non-finite or out-of-range sensitivities at construction rather
         # than at evaluate(): NaN collapses threshold checks to False, and
         # negative values cancel critical findings into a 0.0 "allow" score (issue #802).
@@ -140,11 +166,30 @@ class SecurityScoringEngine:
         self.fail_closed = fail_closed
 
         self.tool_sensitivities: dict[str, float] = dict(DEFAULT_TOOL_SENSITIVITIES)
-        if tool_sensitivities:
-            for k, v in tool_sensitivities.items():
-                self.tool_sensitivities[k.lower()] = _validate_sensitivity(
-                    v, f"tool_sensitivities[{k!r}]"
+        # Check the container before iterating it (issue #1008): a bare string,
+        # list of pairs or scalar passed the truthiness test and then died in
+        # .items(). None and an empty mapping keep meaning "use the defaults".
+        self._merge_tool_sensitivities(tool_sensitivities)
+
+    def _merge_tool_sensitivities(self, overrides: Mapping[Any, Any] | None) -> None:
+        """Overlay validated per-tool sensitivities on the built-in defaults."""
+        if overrides is not None and not isinstance(overrides, Mapping):
+            raise ValueError(
+                "tool_sensitivities must be a mapping of tool name to "
+                f"sensitivity, got {overrides!r}"
+            )
+        if not overrides:
+            return
+        for key, value in overrides.items():
+            # Report a bad key itself rather than the value-range error it
+            # would trigger once .lower() is called on a non-string (issue #1008).
+            if not isinstance(key, str):
+                raise ValueError(
+                    f"tool_sensitivities keys must be str tool names, got {key!r}"
                 )
+            self.tool_sensitivities[key.lower()] = _validate_sensitivity(
+                value, f"tool_sensitivities[{key!r}]"
+            )
 
     def evaluate(
         self,
