@@ -24,6 +24,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 from collections.abc import Callable
@@ -32,11 +33,116 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from snagline.secret_security import SecretMatch, SecretRuleFn, redact_secrets
+
 logger = logging.getLogger(__name__)
 
 Decision = Literal["allow", "ask", "deny"]
 GENESIS_HASH: str = "0" * 64
 MANIFEST_SUFFIX: str = ".manifest"
+
+#: Key names whose whole value is replaced before persistence.
+_SENSITIVE_KEY_PARTS: tuple[str, ...] = (
+    "token",
+    "secret",
+    "password",
+    "key",
+    "auth",
+    "credential",
+)
+
+#: Credential shapes the audit log masks on top of the built-in secret
+#: patterns of :mod:`snagline.secret_security`. These have no prefix of their
+#: own (an opaque token after ``Bearer``, a password after ``curl -u user:``),
+#: so only their surroundings mark them, and a request's ``resource`` is where
+#: they travel for shell and HTTP tools (#778). Each pattern's first matching
+#: group is the credential; the text around it is kept for the operator.
+_AUDIT_CREDENTIAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "authorization_header",
+        re.compile(
+            r"(?i)\b(?:proxy-)?authorization\s*[:=]\s*[\"']?"
+            r"(?:(?:bearer|basic|token)\s+([^\s\"',;]+)|([^\s\"',;]{8,}))"
+        ),
+    ),
+    (
+        "bearer_token",
+        re.compile(r"(?i)\bbearer\s+([A-Za-z0-9._~+/=-]{8,})"),
+    ),
+    (
+        "api_key_header",
+        re.compile(
+            r"(?i)\bx-(?:api-key|auth-token|access-token)\s*:\s*[\"']?([^\s\"',;]+)"
+        ),
+    ),
+    (
+        "cli_user_password",
+        re.compile(r"(?:^|\s)(?:-u|--user)[\s=][\"']?[^\s:\"']+:([^\s\"']+)"),
+    ),
+    (
+        "credential_variable",
+        re.compile(
+            r"(?i)\b[a-z0-9_]*(?:token|secret|passw(?:or)?d|api_?key|credential)"
+            r"[a-z0-9_]*\s*=\s*(?:\"([^\"]+)\"|'([^']+)'|(?!\d+\b)([^\s\"';&|]+))"
+        ),
+    ),
+)
+
+
+def _pattern_rule(rule_id: str, pattern: re.Pattern[str]) -> SecretRuleFn:
+    """A secret rule that masks the first group of ``pattern`` that matched."""
+
+    def rule(text: str) -> list[SecretMatch]:
+        hits: list[SecretMatch] = []
+        for match in pattern.finditer(text):
+            group = next(
+                (i for i in range(1, pattern.groups + 1) if match.group(i)), None
+            )
+            if group is None:
+                continue
+            hits.append(
+                SecretMatch(
+                    rule_id=rule_id,
+                    severity="critical",
+                    start=match.start(group),
+                    end=match.end(group),
+                    raw_secret=match.group(group),
+                    match_type="Credential in audit metadata",
+                )
+            )
+        return hits
+
+    return rule
+
+
+_AUDIT_RULES: tuple[tuple[str, SecretRuleFn], ...] = tuple(
+    (rule_id, _pattern_rule(rule_id, pattern))
+    for rule_id, pattern in _AUDIT_CREDENTIAL_PATTERNS
+)
+
+
+def _is_sensitive_key(key: Any) -> bool:
+    key_lower = str(key).lower()
+    return any(part in key_lower for part in _SENSITIVE_KEY_PARTS)
+
+
+def _redact_value(value: Any) -> Any:
+    """Mask every credential a value carries, however deeply it is nested.
+
+    Strings are scanned for the built-in secret patterns and the audit
+    patterns above. Mappings go through the key-name check as well, and lists
+    and tuples are walked item by item, so a secret inside
+    ``{"headers": [{"authorization": ...}]}`` is masked too.
+    """
+    if isinstance(value, str):
+        return redact_secrets(value, extra_rules=_AUDIT_RULES)
+    if isinstance(value, dict):
+        return SecurityAuditLog._sanitize_meta(value)
+    if isinstance(value, list):
+        return [_redact_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_value(item) for item in value)
+    return value
 
 
 def _manifest_path(log_path: Path) -> Path:
@@ -401,31 +507,32 @@ class SecurityAuditLog:
 
     @staticmethod
     def _sanitize_meta(meta: dict[str, Any]) -> dict[str, Any]:
-        """Redact sensitive credentials, authorization tokens, and secrets from meta."""
+        """Redact credentials from request metadata before it is persisted.
+
+        A value under a key whose name marks it as sensitive is replaced whole.
+        Every other value is scanned, at any depth of dicts, lists and tuples,
+        and each credential it carries is masked: the policy engine records the
+        request's ``resource``, which for shell, HTTP and database tools is
+        exactly where secrets travel (#778).
+        """
         sanitized: dict[str, Any] = {}
         for k, v in meta.items():
-            k_lower = str(k).lower()
-            if any(
-                s in k_lower
-                for s in ("token", "secret", "password", "key", "auth", "credential")
-            ):
+            if _is_sensitive_key(k):
                 sanitized[k] = "[REDACTED]"
-            elif isinstance(v, dict):
-                sanitized[k] = SecurityAuditLog._sanitize_meta(v)
             else:
-                sanitized[k] = v
+                sanitized[k] = _redact_value(v)
         return sanitized
 
     @staticmethod
     def _sanitize_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Sanitize findings to ensure raw secrets or credentials are not preserved."""
-        cleaned = []
-        for f in findings:
-            item = dict(f)
-            if "raw" in item:
-                del item["raw"]
-            cleaned.append(item)
-        return cleaned
+        """Sanitize findings to ensure raw secrets or credentials are not preserved.
+
+        The ``raw`` field is dropped, and the other values are scanned like
+        request metadata, since a rule's reason may quote the request.
+        """
+        return [
+            {k: _redact_value(v) for k, v in f.items() if k != "raw"} for f in findings
+        ]
 
     def verify(self) -> tuple[bool, str | None]:
         """Verify the integrity of the hash chain, and of the witness when there is one.
