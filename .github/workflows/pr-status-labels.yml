@@ -1,7 +1,7 @@
 name: PR Status Labels
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
   pull_request_review:
     types: [submitted]
