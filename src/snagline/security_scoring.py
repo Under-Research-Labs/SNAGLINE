@@ -1,4 +1,4 @@
-# Copyright 2026 SNAGLINE contributors
+﻿# Copyright 2026 SNAGLINE contributors
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -25,6 +25,7 @@ import logging
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any
 
 from snagline.authorize import Decision
@@ -120,9 +121,30 @@ def _coerce_number(value: object, label: str) -> float:
     try:
         # Duck-typed on purpose: Decimal/Fraction and friends are numbers too,
         # and anything that cannot be converted fails the except below.
+        # OverflowError is caught with them: 10**400 is a number this parser
+        # cannot represent, and letting it escape would break the ValueError
+        # contract that every rejected value goes through.
         return float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (OverflowError, TypeError, ValueError):
         raise ValueError(f"{label} must be a number, got {value!r}") from None
+
+
+def _exact_number(value: object, label: str) -> Fraction:
+    """The value as an exact Fraction, so a boundary case is judged as written.
+
+    ``float()`` rounds: ``Decimal("39.9999999999999999999")`` becomes ``40.0``,
+    which made a threshold pair that is out of order, or a sensitivity just past
+    100, pass the checks below and get stored in its rounded form. The range and
+    ordering checks run on this exact value, and only what passed them is kept
+    as a float.
+    """
+    number = _coerce_number(value, label)
+    if isinstance(value, float):
+        return Fraction(number)
+    try:
+        return Fraction(value)  # type: ignore[arg-type]
+    except (OverflowError, TypeError, ValueError):
+        return Fraction(number)
 
 
 def _validate_sensitivity(value: object, label: str) -> float:
@@ -130,7 +152,9 @@ def _validate_sensitivity(value: object, label: str) -> float:
     parsed = _coerce_number(value, label)
     if not math.isfinite(parsed):
         raise ValueError(f"{label} must be finite, got {value!r}")
-    if not (0.0 <= parsed <= 100.0):
+    # 100.0000000000000000001 rounds to 100.0, so the range check runs on the
+    # value as written rather than on its float form.
+    if not (0 <= _exact_number(value, label) <= 100):
         raise ValueError(f"{label} must be within [0.0, 100.0], got {value!r}")
     return parsed
 
@@ -151,7 +175,11 @@ class SecurityScoringEngine:
         # check separate so an inconsistent pair still reads as such.
         ask = _coerce_number(ask_threshold, "ask_threshold")
         deny = _coerce_number(deny_threshold, "deny_threshold")
-        if not (0.0 <= ask <= deny <= 100.0):
+        # Ordering and range are compared exactly: 40 and 39.9999999999999999999
+        # are both 40.0 as floats, which would hide an inverted pair.
+        ask_exact = _exact_number(ask_threshold, "ask_threshold")
+        deny_exact = _exact_number(deny_threshold, "deny_threshold")
+        if not (0 <= ask_exact <= deny_exact <= 100):
             raise ValueError(
                 f"Invalid thresholds: expected 0 <= ask ({ask_threshold}) <= deny ({deny_threshold}) <= 100"
             )
@@ -311,3 +339,4 @@ class SecurityScoringEngine:
             )
 
         return _rule
+
