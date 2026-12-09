@@ -1,9 +1,8 @@
 name: Label PRs
 
 # Migrated from pull_request_target to the record/apply pattern.
-# Phase 1 (PR Bot Record) captures the payload; this workflow applies
-# path-based labels via workflow_run with write access, re-fetching
-# the PR's changed files from the API.
+# Phase 2: applies path-based labels via actions/labeler@v7 using the
+# PR number recorded by PR Bot Record.
 
 on:
   workflow_run:
@@ -11,6 +10,7 @@ on:
     types: [completed]
 
 permissions:
+  actions: read
   contents: read
   pull-requests: write
 
@@ -26,79 +26,31 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Checkout for labeler config
-        uses: actions/checkout@v4
-
-      - name: Apply path-based labels
+      - name: Extract PR number
+        id: pr
         uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs');
-            const yaml = require('js-yaml');
-            const { owner, repo } = context.repo;
-            const eventPayload = JSON.parse(fs.readFileSync('payload.json', 'utf8'));
-
-            const action = eventPayload.action;
-            if (action !== 'opened' && action !== 'synchronize' && action !== 'reopened') return;
-
-            const prNumber = eventPayload.pull_request.number;
-
-            // Re-fetch the PR's changed files from the API
-            const files = await github.paginate(github.rest.pulls.listFiles, {
-              owner,
-              repo,
-              pull_number: prNumber,
-              per_page: 100,
-            });
-            const changedPaths = files.map(f => f.filename);
-
-            // Read labeler config
-            let config;
-            try {
-              config = yaml.load(fs.readFileSync('.github/labeler.yml', 'utf8'));
-            } catch (e) {
-              console.log('Could not read .github/labeler.yml:', e.message);
+            const payload = JSON.parse(fs.readFileSync('payload.json', 'utf8'));
+            const action = payload.action;
+            if (action !== 'opened' && action !== 'synchronize' && action !== 'reopened') {
+              core.info('Skipping: not a labeler-relevant action (' + action + ')');
               return;
             }
-
-            // Match changed files against labeler rules
-            const labelsToAdd = [];
-            for (const [label, rules] of Object.entries(config)) {
-              for (const rule of rules) {
-                const globs = rule?.['changed-files']?.[0]?.['any-glob-to-any-file'];
-                if (!globs) continue;
-                const patterns = Array.isArray(globs) ? globs : [globs];
-                for (const pattern of patterns) {
-                  const re = new RegExp('^' + pattern.replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*') + '$');
-                  if (changedPaths.some(p => re.test(p))) {
-                    labelsToAdd.push(label);
-                    break;
-                  }
-                }
-              }
+            const prNumber = payload.pull_request?.number;
+            if (!prNumber) {
+              core.setFailed('No PR number in recorded payload.');
+              return;
             }
+            core.setOutput('number', String(prNumber));
+            core.setOutput('should_run', 'true');
 
-            if (labelsToAdd.length > 0) {
-              // Ensure labels exist
-              for (const name of labelsToAdd) {
-                try {
-                  await github.rest.issues.getLabel({ owner, repo, name });
-                } catch (e) {
-                  if (e.status === 404) {
-                    try {
-                      await github.rest.issues.createLabel({ owner, repo, name, color: 'ededed' });
-                    } catch (createErr) {
-                      console.log(`Could not create label ${name}:`, createErr.message);
-                    }
-                  }
-                }
-              }
+      - uses: actions/checkout@v4
+        if: steps.pr.outputs.should_run == 'true'
 
-              await github.rest.issues.addLabels({
-                owner,
-                repo,
-                issue_number: prNumber,
-                labels: labelsToAdd,
-              });
-              console.log(`PR #${prNumber}: Added path labels [${labelsToAdd.join(', ')}]`);
-            }
+      - uses: actions/labeler@v7
+        if: steps.pr.outputs.should_run == 'true'
+        with:
+          configuration-path: .github/labeler.yml
+          pr-number: ${{ steps.pr.outputs.number }}
