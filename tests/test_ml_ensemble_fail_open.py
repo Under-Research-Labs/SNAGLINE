@@ -231,19 +231,67 @@ def test_non_callable_model_is_rejected_at_construction(model: Any) -> None:
         MLOrchestrator([_Healthy()], config=_cfg(), model=model)
 
 
+class bool_:  # noqa: N801 - stands in for numpy.bool_, which is not a bool subclass
+    def __float__(self) -> float:
+        return 1.0
+
+
 @pytest.mark.parametrize(
-    "score", [float("nan"), float("inf"), float("-inf"), "high", None]
+    "score",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        "high",
+        "0.9",
+        b"0.9",
+        None,
+        True,
+        bool_(),
+        10**400,
+    ],
+    ids=[
+        "nan",
+        "inf",
+        "-inf",
+        "text",
+        "numeric-text",
+        "bytes",
+        "none",
+        "bool",
+        "numpy-style-bool",
+        "int-too-large-for-float",
+    ],
 )
 def test_a_faulty_model_emits_no_risk_and_logs_once(score: Any, caplog) -> None:
-    orch = MLOrchestrator([_Healthy(0.1)], config=_cfg(), model=lambda scores: score)
+    # The base score (0.9) is above the 0.5 threshold on purpose: a fault
+    # handler that fell back to the base score would emit a risk here.
+    orch = MLOrchestrator([_Healthy(0.9)], config=_cfg(), model=lambda scores: score)
 
     with caplog.at_level("WARNING", logger="snagline"):
         assert orch.observe(_ev("1")) is None
         assert orch.observe(_ev("2")) is None
 
     # A NaN from a fitted pipeline reached min(1.0, nan) == 1.0 and became a
-    # critical alert from a 0.1 base score; now the step is skipped instead.
+    # critical alert; now the step is skipped instead.
     assert len([r for r in caplog.records if "fail-open" in r.getMessage()]) == 1
+
+
+def test_a_numpy_boolean_score_is_a_fault() -> None:
+    np = pytest.importorskip("numpy")
+    orch = MLOrchestrator(
+        [_Healthy(0.9)], config=_cfg(), model=lambda scores: np.bool_(True)
+    )
+    assert orch.observe(_ev()) is None
+
+
+def test_a_numpy_float_score_is_still_a_score() -> None:
+    np = pytest.importorskip("numpy")
+    orch = MLOrchestrator(
+        [_Healthy(0.9)], config=_cfg(), model=lambda scores: np.float64(0.8)
+    )
+    risk = orch.observe(_ev())
+    assert risk is not None and abs(risk.score - 0.8) < 1e-9
 
 
 def test_a_finite_model_and_noisy_or_are_unchanged() -> None:

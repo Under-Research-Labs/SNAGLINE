@@ -22,8 +22,10 @@ base detectors' scores (``1 - prod(1 - score_i)``), which boosts confidence
 when multiple independent detectors agree. A real ML model can be slotted in
 via the ``model`` argument: a callable ``(List[float]) -> float`` that maps
 the per-detector scores to a combined score. Installing the ``ml`` extra and
-passing a fitted scikit-learn pipeline through ``model`` is the intended
-upgrade path; it is never imported here, so the zero-dep default holds.
+passing a callable that wraps a fitted scikit-learn pipeline through ``model``
+is the intended upgrade path (the pipeline object itself is not callable, so
+it is rejected at construction); scikit-learn is never imported here, so the
+zero-dep default holds.
 
 When ``Config.ml_ensemble_enabled`` is set, ``Monitor.default()`` wraps the
 base detectors in a single ``MLOrchestrator`` instead of exposing them
@@ -139,12 +141,18 @@ class MLOrchestrator:
             except Exception:
                 self._log_fault_once(self, "model")
                 return None
-            if isinstance(combined, bool):
+            # A score is a number. float() would read True as 1.0 (a critical
+            # risk) and "0.9" as 0.9; numpy.bool_ is not a bool subclass, so it
+            # is recognised by its type name rather than by importing numpy.
+            if isinstance(combined, (bool, str, bytes, bytearray)) or type(
+                combined
+            ).__name__ in ("bool_", "bool"):
                 self._log_fault_once(self, "model")
                 return None
             try:
                 value = float(combined)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
+                # OverflowError: an int too large for a float
                 self._log_fault_once(self, "model")
                 return None
             if not math.isfinite(value):
