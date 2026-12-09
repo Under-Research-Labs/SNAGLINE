@@ -1,5 +1,6 @@
-import logging
+﻿import logging
 from decimal import Decimal
+from fractions import Fraction
 from types import MappingProxyType
 
 import pytest
@@ -254,11 +255,13 @@ def test_security_scoring_accepts_numeric_thresholds_and_mappings():
 
     engine = SecurityScoringEngine(
         tool_sensitivities=MappingProxyType({"Read": 7.0, "bash": 36}),
-        unknown_tool_sensitivity=Decimal("25"),  # type: ignore[arg-type]
+        # 42, not the 25.0 default: a value equal to the default would pass even
+        # if the Decimal override were dropped on the floor (#1015 review).
+        unknown_tool_sensitivity=Decimal("42"),  # type: ignore[arg-type]
     )
     assert engine.tool_sensitivities["read"] == 7.0
     assert engine.tool_sensitivities["bash"] == 36.0
-    assert engine.unknown_tool_sensitivity == 25.0
+    assert engine.unknown_tool_sensitivity == 42.0
     # None and an empty mapping both mean "keep the built-in defaults".
     unset_engine = SecurityScoringEngine(tool_sensitivities=None)
     assert unset_engine.tool_sensitivities["bash"] == 35.0
@@ -266,6 +269,31 @@ def test_security_scoring_accepts_numeric_thresholds_and_mappings():
     empty_engine = SecurityScoringEngine(tool_sensitivities={})
     assert empty_engine.tool_sensitivities["bash"] == 35.0
     assert empty_engine.tool_sensitivities["read"] == 5.0
+
+
+@pytest.mark.parametrize("oversized", [10**400, Fraction(10**400, 3), Decimal("1e400")])
+def test_security_scoring_rejects_numbers_too_large_for_float(oversized):
+    """A number float() cannot hold is still an operator mistake, so it gets the
+    parameter-specific ValueError rather than an OverflowError leaking out of the
+    constructor (#1015 review)."""
+    with pytest.raises(ValueError, match="ask_threshold must be a number"):
+        SecurityScoringEngine(ask_threshold=oversized)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="bash must be a number"):
+        SecurityScoringEngine(tool_sensitivities={"bash": oversized})  # type: ignore[dict-item]
+
+
+def test_security_scoring_judges_boundaries_before_rounding():
+    """float() turns 39.9999999999999999999 into 40.0, so a pair that only looks
+    ordered after rounding used to be accepted and stored rounded (#1015 review)."""
+    with pytest.raises(ValueError, match="Invalid thresholds"):
+        SecurityScoringEngine(
+            ask_threshold=40,
+            deny_threshold=Decimal("39.9999999999999999999"),
+        )
+    with pytest.raises(ValueError, match="unknown_tool_sensitivity must be within"):
+        SecurityScoringEngine(
+            unknown_tool_sensitivity=Decimal("100.0000000000000000001")
+        )
 
 
 def _finding_impact(engine, severity):
@@ -312,3 +340,4 @@ def test_security_scoring_accepts_integer_thresholds():
     )
     assert engine.ask_threshold == 50.0
     assert engine.deny_threshold == 80.0
+
