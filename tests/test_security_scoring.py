@@ -278,8 +278,10 @@ def test_security_scoring_rejects_numbers_too_large_for_float(oversized):
     constructor (#1015 review)."""
     with pytest.raises(ValueError, match="ask_threshold must be a number"):
         SecurityScoringEngine(ask_threshold=oversized)  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="bash must be a number"):
-        SecurityScoringEngine(tool_sensitivities={"bash": oversized})  # type: ignore[dict-item]
+    with pytest.raises(ValueError, match=r"tool_sensitivities\['bash'\]"):
+        SecurityScoringEngine(
+            tool_sensitivities={"bash": oversized}  # type: ignore[dict-item]
+        )
 
 
 def test_security_scoring_judges_boundaries_before_rounding():
