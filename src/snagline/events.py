@@ -158,26 +158,12 @@ _VOLATILE_SIGNATURE_KEYS = frozenset({"id", "run_id", "runId"})
 # change nothing about the logical action, so envelope-shaped mappings keep
 # the volatile-key stripping even then (issue #1003 review).
 #
-# The shape has to be framework-specific. A mapping that merely carries a
-# generic key such as ``type`` is ordinary business data -- a record lookup
-# taking ``{"id": "record-0", "type": "invoice"}`` -- and stripping its id
-# collapsed every record into one signature (issue #1003 review follow-up).
-_FRAMEWORK_MESSAGE_ROLES = frozenset(
-    {
-        "human",
-        "ai",
-        "system",
-        "developer",
-        "tool",
-        "function",
-        "chat",
-        "generic",
-        "remove",
-    }
-)
-
-# Structural keys only framework objects carry; any of them plus an identifier
-# makes a mapping an envelope even when its role is a custom string.
+# The test is structural on purpose. Neither a generic key such as ``type`` nor
+# a role-like value such as ``type="human"`` is framework evidence: a record
+# lookup may take ``{"id": "record-0", "type": "human"}`` as ordinary
+# business data, and treating that as an envelope collapsed every record into
+# one signature (issue #1003 review follow-ups). Only keys that a framework
+# message dump always carries count.
 _ENVELOPE_STRUCTURE_KEYS = frozenset(
     {
         "additional_kwargs",
@@ -193,12 +179,9 @@ _ENVELOPE_STRUCTURE_KEYS = frozenset(
 
 
 def _is_framework_envelope(value: dict) -> bool:
-    if not _VOLATILE_SIGNATURE_KEYS & value.keys():
-        return False
-    if _ENVELOPE_STRUCTURE_KEYS & value.keys():
-        return True
-    role = value.get("type")
-    return isinstance(role, str) and role in _FRAMEWORK_MESSAGE_ROLES
+    return bool(_VOLATILE_SIGNATURE_KEYS & value.keys()) and bool(
+        _ENVELOPE_STRUCTURE_KEYS & value.keys()
+    )
 
 
 def _stable_signature_value(value: Any, *, preserve_keys: bool = False) -> Any:

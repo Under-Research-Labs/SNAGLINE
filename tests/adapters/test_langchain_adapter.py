@@ -165,6 +165,7 @@ def test_agent_action_normalizes_nested_framework_envelope_ids() -> None:
                             "id": f"generated-{i}",
                             "type": "human",
                             "content": "same logical payload",
+                            "additional_kwargs": {},
                         },
                     },
                 },
@@ -176,49 +177,48 @@ def test_agent_action_normalizes_nested_framework_envelope_ids() -> None:
 
 
 def test_agent_action_keeps_business_ids_named_like_generic_keys() -> None:
-    # Issue #1003 review follow-up: an ordinary tool argument named "type" is
-    # business data, not a framework marker. Treating
-    # {"id": "record-0", "type": "invoice"} as an envelope stripped the id and
-    # collapsed every record read into one plan signature.
-    mon = _monitor()
-    h = SnaglineCallbackHandler(mon, "ep1")
-    for i in range(3):
-        h.on_agent_action(
-            type(
-                "A",
-                (),
-                {
-                    "tool": "fetch_record",
-                    "tool_input": {"id": f"record-{i}", "type": "invoice"},
-                },
-            )(),
-            run_id="r1",
-        )
-    signatures = [e.action_signature for e in mon.events]
-    assert len(set(signatures)) == 3
+    # Issue #1003 review follow-ups: an ordinary tool argument named "type" is
+    # business data, not a framework marker, whatever its value looks like -
+    # including a role-like "human". Treating either as an envelope stripped
+    # the id and collapsed every record read into one plan signature.
+    for record_kind in ("invoice", "human"):
+        mon = _monitor()
+        h = SnaglineCallbackHandler(mon, "ep1")
+        for i in range(3):
+            h.on_agent_action(
+                type(
+                    "A",
+                    (),
+                    {
+                        "tool": "fetch_record",
+                        "tool_input": {"id": f"record-{i}", "type": record_kind},
+                    },
+                )(),
+                run_id="r1",
+            )
+        signatures = [e.action_signature for e in mon.events]
+        assert len(set(signatures)) == 3, record_kind
 
 
 def test_envelope_boundary_is_framework_specific() -> None:
     from snagline.events import stable_signature_text
 
-    # Business mappings that borrow a generic key keep their identifiers...
-    assert stable_signature_text(
-        {"id": "record-0", "type": "invoice"}, preserve_keys=True
-    ) != stable_signature_text(
-        {"id": "record-1", "type": "invoice"}, preserve_keys=True
-    )
-    # ...while real framework envelopes still normalise generated ids, whether
-    # they are recognised by their message role or by a structural key.
-    assert stable_signature_text(
-        {"id": "gen-0", "type": "human", "content": "same"}, preserve_keys=True
-    ) == stable_signature_text(
-        {"id": "gen-1", "type": "human", "content": "same"}, preserve_keys=True
-    )
-    assert stable_signature_text(
-        {"id": "gen-0", "type": "custom", "tool_calls": []}, preserve_keys=True
-    ) == stable_signature_text(
-        {"id": "gen-1", "type": "custom", "tool_calls": []}, preserve_keys=True
-    )
+    # Business mappings keep their identifiers whatever their keys and values
+    # look like, including generic keys and role-like values.
+    for payload in ({"type": "invoice"}, {"type": "human"}, {}):
+        assert stable_signature_text(
+            {"id": "record-0", **payload}, preserve_keys=True
+        ) != stable_signature_text({"id": "record-1", **payload}, preserve_keys=True)
+    # A real framework message dump carries structural keys no business
+    # payload has, and its generated ids stay volatile.
+    for extra in ({"additional_kwargs": {}}, {"tool_calls": []}):
+        assert stable_signature_text(
+            {"id": "gen-0", "type": "human", "content": "same", **extra},
+            preserve_keys=True,
+        ) == stable_signature_text(
+            {"id": "gen-1", "type": "human", "content": "same", **extra},
+            preserve_keys=True,
+        )
 
 
 def test_tool_start_inputs_fallback_preserves_business_id_keys() -> None:
