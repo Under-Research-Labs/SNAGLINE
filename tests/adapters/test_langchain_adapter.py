@@ -178,7 +178,7 @@ def test_agent_action_normalizes_nested_framework_envelope_ids() -> None:
 def test_tool_start_inputs_fallback_preserves_business_id_keys() -> None:
     # When LangChain hands no input string, the inputs mapping is the
     # signature source; business ids in it must stay distinct (issue #1003).
-    signatures = []
+    signatures: list[str] = []
     for i in range(2):
         mon = _monitor()
         h = SnaglineCallbackHandler(mon, "ep1")
