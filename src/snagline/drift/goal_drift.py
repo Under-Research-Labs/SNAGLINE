@@ -149,6 +149,11 @@ class SemanticGoalDriftDetector:
     ) -> None:
         if embedder is not None and not callable(embedder):
             raise ValueError("embedder must be callable or None")
+        # A string model name is what Config.semantic_drift_model carries, so
+        # passing it here is a one-character mistake; it used to latch the
+        # detector inert on first use (issue #1009), like a run-time failure.
+        if model_loader is not None and not callable(model_loader):
+            raise ValueError("model_loader must be callable or None")
         self._cfg = config or Config()
         centroid = baseline.embedding_centroid
         # A profile fitted structurally only carries no reference vectors:
