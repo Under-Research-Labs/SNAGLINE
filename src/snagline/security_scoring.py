@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import math
+import numbers
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -110,6 +111,18 @@ def _validate_sensitivity(value: float, label: str) -> float:
     return parsed
 
 
+def _validate_threshold(value: object, label: str) -> float:
+    """Return a threshold as a float, or raise ``ValueError`` naming it.
+
+    A str, bytes, ``None`` or other non-number used to reach the chained
+    range comparison below as-is and raise ``TypeError``, which a caller's
+    ``except ValueError`` guard did not see (issue #1008).
+    """
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{label} must be a number; got {value!r}")
+    return float(value)
+
+
 class SecurityScoringEngine:
     """Calculates deterministic composite security risk score on a 0-100 scale."""
 
@@ -125,12 +138,14 @@ class SecurityScoringEngine:
             raise ValueError(
                 f"Thresholds must be numbers, not bool (got ask={ask_threshold!r}, deny={deny_threshold!r})"
             )
-        if not (0.0 <= ask_threshold <= deny_threshold <= 100.0):
+        ask = _validate_threshold(ask_threshold, "ask_threshold")
+        deny = _validate_threshold(deny_threshold, "deny_threshold")
+        if not (0.0 <= ask <= deny <= 100.0):
             raise ValueError(
                 f"Invalid thresholds: expected 0 <= ask ({ask_threshold}) <= deny ({deny_threshold}) <= 100"
             )
-        self.ask_threshold = float(ask_threshold)
-        self.deny_threshold = float(deny_threshold)
+        self.ask_threshold = ask
+        self.deny_threshold = deny
         # Reject non-finite or out-of-range sensitivities at construction rather
         # than at evaluate(): NaN collapses threshold checks to False, and
         # negative values cancel critical findings into a 0.0 "allow" score (issue #802).
@@ -140,6 +155,13 @@ class SecurityScoringEngine:
         self.fail_closed = fail_closed
 
         self.tool_sensitivities: dict[str, float] = dict(DEFAULT_TOOL_SENSITIVITIES)
+        if tool_sensitivities is not None and not isinstance(
+            tool_sensitivities, Mapping
+        ):
+            raise ValueError(
+                "tool_sensitivities must be a mapping of tool name to sensitivity; "
+                f"got {type(tool_sensitivities).__name__}"
+            )
         if tool_sensitivities:
             for k, v in tool_sensitivities.items():
                 self.tool_sensitivities[k.lower()] = _validate_sensitivity(

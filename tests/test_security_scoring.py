@@ -249,3 +249,43 @@ def test_security_scoring_accepts_integer_thresholds():
     )
     assert engine.ask_threshold == 50.0
     assert engine.deny_threshold == 80.0
+
+
+@pytest.mark.parametrize("bad", ["40", b"40", None, object()])
+def test_security_scoring_rejects_non_numeric_thresholds(bad):
+    """Issue #1008: a threshold typo used to raise TypeError from the chained
+    range comparison, so a caller's `except ValueError` guard missed it."""
+    with pytest.raises(ValueError, match="ask_threshold must be a number"):
+        SecurityScoringEngine(ask_threshold=bad)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="deny_threshold must be a number"):
+        SecurityScoringEngine(deny_threshold=bad)  # type: ignore[arg-type]
+
+
+def test_security_scoring_rejects_non_mapping_tool_sensitivities():
+    """Issue #1008: a bare string used to reach `.items()` and raise AttributeError."""
+    with pytest.raises(ValueError, match="tool_sensitivities must be a mapping"):
+        SecurityScoringEngine(tool_sensitivities="read")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="tool_sensitivities must be a mapping"):
+        SecurityScoringEngine(tool_sensitivities=[("bash", 50.0)])  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="tool_sensitivities must be a mapping"):
+        SecurityScoringEngine(tool_sensitivities=b"bash")  # type: ignore[arg-type]
+
+
+def test_security_scoring_numeric_thresholds_and_mappings_are_unchanged():
+    """Controls: numbers keep their old behaviour, including the range check,
+    and a real Mapping (not only a dict) still works."""
+    from types import MappingProxyType
+
+    engine = SecurityScoringEngine(
+        ask_threshold=40,
+        deny_threshold=75.5,
+        tool_sensitivities=MappingProxyType({"bash": 80}),
+    )
+    assert engine.ask_threshold == 40.0
+    assert engine.deny_threshold == 75.5
+    assert engine.tool_sensitivities["bash"] == 80.0
+
+    with pytest.raises(ValueError, match="Invalid thresholds"):
+        SecurityScoringEngine(ask_threshold=80.0, deny_threshold=40.0)
+    with pytest.raises(ValueError, match="Invalid thresholds"):
+        SecurityScoringEngine(ask_threshold=-5.0)
