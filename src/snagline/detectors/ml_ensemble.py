@@ -40,6 +40,7 @@ loop here therefore logs the fault once and moves on to the next detector.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -69,6 +70,11 @@ class MLOrchestrator:
                 "detectors must be a list or tuple of detector instances, "
                 f"not a single {type(detectors).__name__}"
             )
+        # A non-callable model (a path string, say) used to be stored raw and
+        # then raise from _combine on every event, which the per-slot fail-open
+        # swallowed once: the whole ensemble was silently dead (issue #1007).
+        if model is not None and not callable(model):
+            raise ValueError("model must be callable or None")
         self._base = list(detectors)
         self._cfg = config or Config()
         self._model = model
@@ -106,6 +112,9 @@ class MLOrchestrator:
         if not scores:
             return None
         combined = self._combine(scores)
+        # The injected combiner faulted: no risk, not a fake critical.
+        if combined is None:
+            return None
         if combined < self._cfg.ml_ensemble_score_threshold:
             return None
         return FailureRisk(
@@ -117,9 +126,31 @@ class MLOrchestrator:
             event.timestamp,
         )
 
-    def _combine(self, scores: list[float]) -> float:
+    def _combine(self, scores: list[float]) -> float | None:
+        """The combined score, or None when the injected model faulted.
+
+        A fitted pipeline returns NaN for an all-NaN or unseen-category row,
+        and ``min(1.0, nan)`` keeps 1.0, so a non-finite score used to become a
+        critical alert out of a base score of 0.1 (issue #1007).
+        """
         if self._model is not None:
-            return float(self._model(scores))
+            try:
+                combined = self._model(scores)
+            except Exception:
+                self._log_fault_once(self, "model")
+                return None
+            if isinstance(combined, bool):
+                self._log_fault_once(self, "model")
+                return None
+            try:
+                value = float(combined)
+            except (TypeError, ValueError):
+                self._log_fault_once(self, "model")
+                return None
+            if not math.isfinite(value):
+                self._log_fault_once(self, "model")
+                return None
+            return value
         return self._noisy_or(scores)
 
     @staticmethod

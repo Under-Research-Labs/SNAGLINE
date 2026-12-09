@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from snagline.config import Config
 from snagline.detectors.ml_ensemble import MLOrchestrator
 from snagline.events import StepEvent, make_signature
@@ -218,3 +220,39 @@ def test_monitor_snapshot_round_trip_survives_a_faulty_base_detector(
     restored.restore(path)
 
     assert target.loaded == {"seen": 3}
+
+
+# --- the injected combiner (issue #1007) -----------------------------------
+
+
+@pytest.mark.parametrize("model", ["ensembles/loop.joblib", 0, object()])
+def test_non_callable_model_is_rejected_at_construction(model: Any) -> None:
+    with pytest.raises(ValueError, match="model must be callable or None"):
+        MLOrchestrator([_Healthy()], config=_cfg(), model=model)
+
+
+@pytest.mark.parametrize(
+    "score", [float("nan"), float("inf"), float("-inf"), "high", None]
+)
+def test_a_faulty_model_emits_no_risk_and_logs_once(score: Any, caplog) -> None:
+    orch = MLOrchestrator([_Healthy(0.1)], config=_cfg(), model=lambda scores: score)
+
+    with caplog.at_level("WARNING", logger="snagline"):
+        assert orch.observe(_ev("1")) is None
+        assert orch.observe(_ev("2")) is None
+
+    # A NaN from a fitted pipeline reached min(1.0, nan) == 1.0 and became a
+    # critical alert from a 0.1 base score; now the step is skipped instead.
+    assert len([r for r in caplog.records if "fail-open" in r.getMessage()]) == 1
+
+
+def test_a_finite_model_and_noisy_or_are_unchanged() -> None:
+    # Controls: a real combiner still clamps above 1.0, and model=None still
+    # uses noisy-OR.
+    clamped = MLOrchestrator(
+        [_Healthy(0.9), _Healthy(0.9)], config=_cfg(), model=lambda scores: 1.7
+    ).observe(_ev())
+    assert clamped is not None and clamped.score == 1.0
+    orch = MLOrchestrator([_Healthy(0.9), _Healthy(0.9)], config=_cfg())
+    risk = orch.observe(_ev())
+    assert risk is not None and abs(risk.score - 0.99) < 1e-9
