@@ -31,6 +31,7 @@ jobs:
         uses: actions/github-script@v9
         env:
           EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          WF_PULL_REQUESTS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
         with:
           script: |
             const fs = require('fs');
@@ -43,6 +44,11 @@ jobs:
             const prNumber = payload.pull_request?.number;
             if (!prNumber) {
               core.setFailed('No PR number in recorded payload.');
+              return;
+            }
+            const wfPRs = JSON.parse(process.env.WF_PULL_REQUESTS || '[]');
+            if (wfPRs.length > 0 && !wfPRs.some(p => p.number === prNumber)) {
+              core.warning(`PR #${prNumber} from artifact not associated with this workflow_run`);
               return;
             }
             const { data: pr } = await github.rest.pulls.get({

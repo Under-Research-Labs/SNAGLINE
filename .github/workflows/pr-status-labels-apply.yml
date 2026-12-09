@@ -39,6 +39,7 @@ jobs:
         uses: actions/github-script@v9
         env:
           EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          WF_PULL_REQUESTS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
         with:
           script: |
             const fs = require("fs");
@@ -96,6 +97,26 @@ jobs:
 
             const { owner, repo } = context.repo;
             const prNumber = intent.pr_number;
+
+            const ALLOWED_LABELS = new Set([
+              "awaiting review", "changes requested", "ready to merge",
+            ]);
+            if (intent.add_label != null && !ALLOWED_LABELS.has(intent.add_label)) {
+              core.setFailed(`Unexpected add_label: ${intent.add_label}`);
+              return;
+            }
+            if (intent.remove_labels?.some(l => !ALLOWED_LABELS.has(l))) {
+              core.setFailed(`Unexpected remove_label in: ${JSON.stringify(intent.remove_labels)}`);
+              return;
+            }
+
+            if (context.eventName !== 'workflow_dispatch') {
+              const wfPRs = JSON.parse(process.env.WF_PULL_REQUESTS || '[]');
+              if (wfPRs.length > 0 && !wfPRs.some(p => p.number === prNumber)) {
+                core.warning(`PR #${prNumber} from artifact not associated with this workflow_run`);
+                return;
+              }
+            }
 
             if (context.eventName !== 'workflow_dispatch' && process.env.EXPECTED_SHA) {
               const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
