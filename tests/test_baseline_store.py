@@ -214,14 +214,20 @@ def test_constructor_rejects_non_integer_max_versions(tmp_path, bad: object) -> 
 
 @pytest.mark.parametrize("bad", [b for b in _NOT_A_COUNT if b is not None])
 def test_save_rejects_non_integer_max_versions(tmp_path, bad: object) -> None:
-    store = BaselineStore(str(tmp_path / "store"), max_versions=3)
+    root = tmp_path / "store"
+    store = BaselineStore(str(root), max_versions=3)
     store.save(BaselineProfile(), version="v0")
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob("*.json")}
     with pytest.raises(
         ValueError, match=r"max_versions must be an integer >= 1.*save\(\)"
     ):
         store.save(BaselineProfile(), version="v1", max_versions=bad)  # type: ignore[arg-type]
-    # Rejected before any file is touched: no version the caller never heard of.
+    # Rejected before any file is touched: no version the caller never heard of,
+    # and the latest pointer is not rewritten either.
     assert store.list_versions() == ["v0"]
+    after = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob("*.json")}
+    assert after == before
+    assert not list(root.rglob("*.tmp"))
 
 
 def test_fractional_max_versions_no_longer_fails_on_the_second_save(tmp_path) -> None:
