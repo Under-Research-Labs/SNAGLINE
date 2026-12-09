@@ -134,9 +134,8 @@ def _exact_number(value: object, label: str) -> Fraction:
 
     ``float()`` rounds: ``Decimal("39.9999999999999999999")`` becomes ``40.0``,
     which made a threshold pair that is out of order, or a sensitivity just past
-    100, pass the checks below and get stored in its rounded form. The range and
-    ordering checks run on this exact value, and only what passed them is kept
-    as a float.
+    100, pass the range checks and get stored in its rounded form. Those checks run
+    on this exact value, and only a value that passed them is kept as a float.
     """
     number = _coerce_number(value, label)
     if isinstance(value, float):
