@@ -37,6 +37,8 @@ jobs:
 
       - name: Sync status labels
         uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
         with:
           script: |
             const fs = require("fs");
@@ -94,6 +96,14 @@ jobs:
 
             const { owner, repo } = context.repo;
             const prNumber = intent.pr_number;
+
+            if (context.eventName !== 'workflow_dispatch' && process.env.EXPECTED_SHA) {
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+              if (pr.head.sha !== process.env.EXPECTED_SHA) {
+                core.warning(`SHA mismatch: PR #${prNumber} HEAD ${pr.head.sha} != workflow_run HEAD ${process.env.EXPECTED_SHA}`);
+                return;
+              }
+            }
 
             const current = await github.paginate(github.rest.issues.listLabelsOnIssue, {
               owner,

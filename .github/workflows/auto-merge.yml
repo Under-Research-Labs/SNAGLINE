@@ -28,6 +28,8 @@ jobs:
 
       - name: Enable auto-merge (squash)
         uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
         with:
           script: |
             const fs = require('fs');
@@ -43,6 +45,11 @@ jobs:
               repo,
               pull_number: prNumber,
             });
+
+            if (pr.head.sha !== process.env.EXPECTED_SHA) {
+              core.warning(`SHA mismatch: PR #${prNumber} HEAD ${pr.head.sha} != workflow_run HEAD ${process.env.EXPECTED_SHA}`);
+              return;
+            }
 
             try {
               await github.rest.pulls.enableAutoMerge({

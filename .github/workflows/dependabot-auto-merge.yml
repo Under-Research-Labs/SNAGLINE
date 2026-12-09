@@ -28,6 +28,8 @@ jobs:
 
       - name: Approve and enable auto-merge for Dependabot
         uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
         with:
           script: |
             const fs = require('fs');
@@ -44,8 +46,17 @@ jobs:
               pull_number: prNumber,
             });
 
-            // Only act on Dependabot PRs
+            if (pr.head.sha !== process.env.EXPECTED_SHA) {
+              core.warning(`SHA mismatch: PR #${prNumber} HEAD ${pr.head.sha} != workflow_run HEAD ${process.env.EXPECTED_SHA}`);
+              return;
+            }
+
+            // Only act on Dependabot PRs from the base repository (not forks)
             if (pr.user.login !== 'dependabot[bot]') return;
+            if (pr.head.repo?.full_name !== pr.base.repo.full_name) {
+              console.log(`Skipping fork Dependabot PR #${prNumber}`);
+              return;
+            }
 
             const reviews = await github.paginate(github.rest.pulls.listReviews, {
               owner,

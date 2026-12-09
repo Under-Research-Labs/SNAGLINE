@@ -29,6 +29,8 @@ jobs:
       - name: Extract PR number
         id: pr
         uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
         with:
           script: |
             const fs = require('fs');
@@ -41,6 +43,14 @@ jobs:
             const prNumber = payload.pull_request?.number;
             if (!prNumber) {
               core.setFailed('No PR number in recorded payload.');
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo,
+              pull_number: prNumber,
+            });
+            if (pr.head.sha !== process.env.EXPECTED_SHA) {
+              core.warning(`SHA mismatch: PR #${prNumber} HEAD ${pr.head.sha} != workflow_run HEAD ${process.env.EXPECTED_SHA}`);
               return;
             }
             core.setOutput('number', String(prNumber));

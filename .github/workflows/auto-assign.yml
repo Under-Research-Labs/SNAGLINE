@@ -58,6 +58,8 @@ jobs:
 
       - name: Assign PR to owner (fork PRs via workflow_run)
         uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
         with:
           script: |
             const fs = require('fs');
@@ -67,6 +69,16 @@ jobs:
             if (eventPayload.action !== 'opened') return;
 
             const prNumber = eventPayload.pull_request.number;
+            const { data: pr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: prNumber,
+            });
+            if (pr.head.sha !== process.env.EXPECTED_SHA) {
+              core.warning(`SHA mismatch: PR #${prNumber} HEAD ${pr.head.sha} != workflow_run HEAD ${process.env.EXPECTED_SHA}`);
+              return;
+            }
+
             try {
               await github.rest.issues.addAssignees({
                 owner,

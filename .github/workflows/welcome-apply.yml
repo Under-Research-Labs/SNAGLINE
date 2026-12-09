@@ -29,6 +29,8 @@ jobs:
 
       - name: Welcome first-time PR author
         uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
         with:
           script: |
             const fs = require('fs');
@@ -43,6 +45,12 @@ jobs:
               repo,
               pull_number: prNumber,
             });
+
+            if (pr.head.sha !== process.env.EXPECTED_SHA) {
+              core.warning(`SHA mismatch: PR #${prNumber} HEAD ${pr.head.sha} != workflow_run HEAD ${process.env.EXPECTED_SHA}`);
+              return;
+            }
+
             const author = pr.user.login;
 
             // Check if this is the author's first PR
