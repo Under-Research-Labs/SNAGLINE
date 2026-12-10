@@ -321,8 +321,11 @@ def scan_matches(
     return _scan_matches(text, cfg, extra_rules)
 
 
+_BYTES_TYPES = (bytes, bytearray, memoryview)
+
+
 def inspect_text(
-    text: str,
+    text: str | bytes | bytearray | memoryview,
     config: SecretSecurityConfig | None = None,
     *,
     extra_rules: Sequence[tuple[str, SecretRuleFn]] = (),
@@ -330,8 +333,11 @@ def inspect_text(
     """Inspect ``text`` for secrets and return zero or more structured findings.
 
     The raw secret is never included in the returned findings. A one-way
-    SHA-256 hash digest is provided instead.
+    SHA-256 hash digest is provided instead. Bytes are decoded as UTF-8
+    (invalid bytes replaced) and scanned like the same text.
     """
+    if isinstance(text, _BYTES_TYPES):
+        text = bytes(text).decode("utf-8", errors="replace")
     if not isinstance(text, str) or not text.strip():
         return ()
 
@@ -376,7 +382,7 @@ def inspect_tool_input(
     findings: list[SecretFinding] = []
 
     def _walk(val: Any) -> None:
-        if isinstance(val, str):
+        if isinstance(val, (str, *_BYTES_TYPES)):
             findings.extend(inspect_text(val, cfg, extra_rules=extra_rules))
         elif isinstance(val, Mapping):
             try:
@@ -475,6 +481,16 @@ def redact_secrets(
 def _redact_value(val: Any, mask: str | None, cfg: SecretSecurityConfig) -> Any:
     if isinstance(val, str):
         return redact_secrets(val, mask, cfg)
+    if isinstance(val, _BYTES_TYPES):
+        # surrogateescape round-trips bytes that are not valid UTF-8, so only
+        # the secret changes; the result keeps the input's bytes-like type.
+        raw = bytes(val)
+        text = raw.decode("utf-8", errors="surrogateescape")
+        redacted = redact_secrets(text, mask, cfg)
+        if redacted == text:
+            return val
+        out = redacted.encode("utf-8", errors="surrogateescape")
+        return bytearray(out) if isinstance(val, bytearray) else out
     if isinstance(val, Mapping):
         return {k: _redact_value(v, mask, cfg) for k, v in val.items()}
     if isinstance(val, list):

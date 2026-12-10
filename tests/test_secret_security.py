@@ -599,3 +599,45 @@ def test_secret_config_rejects_invalid_severity_fields() -> None:
 
     with pytest.raises(ValueError, match="invalid severity override"):
         SecretSecurityConfig(severity_overrides={"aws_access_key": "bogus"})  # type: ignore[arg-type,dict-item]
+
+
+# --- bytes values (issue #1023) ---------------------------------------------
+
+_KEY = "sk-proj-1234567890abcdef1234567890abcdef"
+
+
+@pytest.mark.parametrize("wrap", [bytes, bytearray, memoryview])
+def test_inspect_text_scans_bytes_like_text(wrap: type) -> None:
+    findings = inspect_text(wrap(_KEY.encode("utf-8")))
+    assert findings
+    assert findings == inspect_text(_KEY)
+
+
+def test_inspect_text_bytes_that_are_not_utf8_are_still_scanned() -> None:
+    assert inspect_text(b"\xff\xfe " + _KEY.encode("utf-8"))
+    assert inspect_text(b"") == ()
+    assert inspect_text(b"   ") == ()
+
+
+def test_inspect_tool_input_scans_bytes_values() -> None:
+    assert inspect_tool_input({"k": _KEY.encode("utf-8")})
+    assert inspect_tool_input({"k": [bytearray(_KEY.encode("utf-8"))]})
+
+
+def test_redact_mapping_redacts_bytes_and_keeps_their_type() -> None:
+    out = redact_mapping(
+        {
+            "b": b"token " + _KEY.encode("utf-8"),
+            "ba": bytearray(_KEY.encode("utf-8")),
+            "safe": b"nothing here",
+            "raw": b"\xff " + _KEY.encode("utf-8"),
+        }
+    )
+    assert isinstance(out["b"], bytes)
+    assert _KEY.encode("utf-8") not in out["b"]
+    assert out["b"].startswith(b"token [REDACTED:")
+    assert isinstance(out["ba"], bytearray)
+    assert _KEY.encode("utf-8") not in out["ba"]
+    assert out["safe"] == b"nothing here"
+    # Bytes that are not UTF-8 survive; only the secret is replaced.
+    assert out["raw"].startswith(b"\xff [REDACTED:")
