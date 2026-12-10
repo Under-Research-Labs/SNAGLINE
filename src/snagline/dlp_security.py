@@ -41,6 +41,7 @@ LIMITATIONS / known boundary classes
 
 from __future__ import annotations
 
+import codecs
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -558,6 +559,20 @@ def redact_text(
     return result
 
 
+def _decode_with_byte_offsets(raw: bytes) -> tuple[str, list[int]]:
+    """Decode UTF-8 bytes with replacement and map each char index to a byte offset."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    chars: list[str] = []
+    offsets: list[int] = [0]
+    for idx in range(len(raw)):
+        ch = decoder.decode(raw[idx : idx + 1], final=(idx == len(raw) - 1))
+        if ch:
+            for c in ch:
+                chars.append(c)
+                offsets.append(idx + 1)
+    return "".join(chars), offsets
+
+
 def redact_payload(
     payload: Any,
     config: DlpSecurityConfig | None = None,
@@ -570,12 +585,38 @@ def redact_payload(
     if isinstance(payload, str):
         return redact_text(payload, cfg, mask=mask)
     if isinstance(payload, (bytes, bytearray)):
-        decoded = bytes(payload).decode("utf-8", errors="replace")
-        redacted = redact_text(decoded, cfg, mask=mask)
-        if redacted != decoded:
-            encoded = redacted.encode("utf-8")
-            return encoded if isinstance(payload, bytes) else bytearray(encoded)
-        return payload
+        raw = bytes(payload)
+        decoded, offsets = _decode_with_byte_offsets(raw)
+        matches = scan_text(decoded, cfg)
+        if not matches:
+            return bytearray(payload) if isinstance(payload, bytearray) else payload
+        merged: list[DlpMatch] = []
+        for m in matches:
+            if not merged or m.start >= merged[-1].end:
+                merged.append(m)
+            elif m.end > merged[-1].end:
+                prev = merged[-1]
+                merged[-1] = DlpMatch(
+                    rule_id=prev.rule_id,
+                    severity=prev.severity,
+                    start=prev.start,
+                    end=m.end,
+                    raw_value=decoded[prev.start : m.end],
+                    match_type=prev.match_type,
+                    redacted_value=prev.redacted_value,
+                    value_signature=prev.value_signature,
+                )
+        out = raw
+        for m in reversed(merged):
+            marker = (
+                mask.replace("{rule_id}", m.rule_id)
+                if mask is not None
+                else f"[REDACTED:{m.rule_id}]"
+            )
+            out = (
+                out[: offsets[m.start]] + marker.encode("utf-8") + out[offsets[m.end] :]
+            )
+        return out if isinstance(payload, bytes) else bytearray(out)
     if isinstance(payload, Mapping):
         return {k: redact_payload(v, cfg, mask=mask) for k, v in payload.items()}
     if isinstance(payload, tuple):
@@ -620,6 +661,8 @@ _EGRESS_ACTIONS = frozenset({"network", "egress", "post", "send", "write", "unkn
 def _is_truncated(val: Any) -> bool:
     if isinstance(val, str):
         return val.endswith("...<truncated>") or len(val) > 4096
+    if isinstance(val, (bytes, bytearray)):
+        return bytes(val).endswith(b"...<truncated>") or len(val) > 4096
     if isinstance(val, Mapping):
         return any(_is_truncated(v) for v in val.values())
     if isinstance(val, (list, tuple, set, frozenset)):
