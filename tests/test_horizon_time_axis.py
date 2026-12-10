@@ -105,6 +105,14 @@ def test_idle_gap_resets_with_episode() -> None:
     assert len([r for r in sink.risks if r.trigger == "idle_gap"]) == 2
 
 
+@pytest.mark.parametrize("timestamp", ["1.5", True, float("nan"), float("inf")])
+def test_strict_ingest_rejects_invalid_timestamp(timestamp: object) -> None:
+    monitor = Monitor([], [], fail_open=False)
+    with pytest.raises(ValueError, match="timestamp"):
+        monitor.ingest(_event("bad", cast(float, timestamp)))
+    monitor.ingest(_event("valid", 1.5))
+
+
 def test_first_event_never_fires_idle_or_budget() -> None:
     sink = CapturingSink()
     m = _monitor(sink, idle_warn_seconds=0.001, max_episode_wall_seconds=0.001)
