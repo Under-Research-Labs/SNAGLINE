@@ -161,3 +161,8 @@ def test_collector_rejects_non_numeric_or_bool_ttl_issue_1020(bad_ttl: object) -
         match="episode_ttl_seconds must be a finite positive number of seconds",
     ):
         SidecarMetricsCollector(episode_ttl_seconds=bad_ttl)  # type: ignore[arg-type]
+
+
+def test_collector_handles_huge_int_ttl_without_crashing() -> None:
+    """An int too large for float() must disable TTL instead of raising OverflowError."""
+    assert SidecarMetricsCollector(episode_ttl_seconds=10**400)._ttl is None

@@ -266,7 +266,7 @@ def _resolve_read_timeout(explicit: float | None) -> float:
         candidate = Config().server_read_timeout
     try:
         value = float(candidate)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         logger.warning(
             "snagline: invalid server_read_timeout %r; using default %s",
             candidate,
@@ -311,7 +311,7 @@ def _resolve_episode_ttl(explicit: float | None) -> float | None:
         return None
     try:
         value = float(candidate)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         logger.warning(
             "snagline: invalid episode_ttl_seconds %r; TTL disabled",
             candidate,
