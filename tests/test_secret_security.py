@@ -17,6 +17,7 @@ from snagline.secret_security import (
     SecretFinding,
     SecretMatch,
     SecretSecurityConfig,
+    _decode_with_byte_offsets,
     as_authorize_rule,
     findings_at_or_above,
     inspect_text,
@@ -599,6 +600,19 @@ def test_secret_config_rejects_invalid_severity_fields() -> None:
 
     with pytest.raises(ValueError, match="invalid severity override"):
         SecretSecurityConfig(severity_overrides={"aws_access_key": "bogus"})  # type: ignore[arg-type,dict-item]
+
+
+@pytest.mark.parametrize(
+    ("raw", "decoded", "offsets"),
+    [
+        ("éA".encode(), "éA", [0, 2, 3]),
+        (b"\xe2\x82A", "\ufffdA", [0, 2, 3]),
+        (b"\xe2\xff", "\ufffd\ufffd", [0, 1, 2]),
+        (b"A\xe2\x82", "A\ufffd", [0, 1, 3]),
+    ],
+)
+def test_decode_with_byte_offsets(raw: bytes, decoded: str, offsets: list[int]) -> None:
+    assert _decode_with_byte_offsets(raw) == (decoded, offsets)
 
 
 def test_bytes_values_inspected_and_redacted_issue_1023() -> None:

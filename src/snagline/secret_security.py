@@ -324,11 +324,18 @@ def _decode_with_byte_offsets(raw: bytes) -> tuple[str, list[int]]:
     chars: list[str] = []
     offsets: list[int] = [0]
     for idx in range(len(raw)):
-        ch = decoder.decode(raw[idx : idx + 1], final=(idx == len(raw) - 1))
-        if ch:
-            for c in ch:
-                chars.append(c)
-                offsets.append(idx + 1)
+        chunk = decoder.decode(raw[idx : idx + 1])
+        if chunk:
+            # Two characters mean the new byte ended a malformed prefix and
+            # was decoded separately. The replacement spans only the prefix.
+            if len(chunk) == 2:
+                offsets.append(idx)
+            chars.append(chunk)
+            offsets.append(idx + 1)
+    tail = decoder.decode(b"", final=True)
+    if tail:
+        chars.append(tail)
+        offsets.append(len(raw))
     return "".join(chars), offsets
 
 
@@ -494,7 +501,7 @@ def _redact_bytes(
     decoded, offsets = _decode_with_byte_offsets(raw)
     matches = _scan_matches(decoded, cfg, ())
     if not matches:
-        return bytearray(val) if isinstance(val, bytearray) else val
+        return bytearray(raw) if isinstance(val, bytearray) else val
     merged = _merge_matches(matches, decoded)
     out = raw
     for m in reversed(merged):
