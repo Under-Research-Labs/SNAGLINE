@@ -641,3 +641,29 @@ def test_redact_mapping_redacts_bytes_and_keeps_their_type() -> None:
     assert out["safe"] == b"nothing here"
     # Bytes that are not UTF-8 survive; only the secret is replaced.
     assert out["raw"].startswith(b"\xff [REDACTED:")
+
+
+def test_redact_mapping_bytes_keep_memoryview_and_copy_clean_values() -> None:
+    clean = bytearray(b"nothing here")
+    out = redact_mapping({"mv": memoryview(_KEY.encode("utf-8")), "clean": clean})
+    assert isinstance(out["mv"], memoryview)
+    assert _KEY.encode("utf-8") not in out["mv"].tobytes()
+    # A clean mutable value is copied, so a later write does not reach the result.
+    assert out["clean"] == clean
+    assert out["clean"] is not clean
+    clean[:] = _KEY.encode("utf-8")
+    assert out["clean"] == bytearray(b"nothing here")
+
+
+def test_as_authorize_rule_rejects_oversized_bytes_tool_input() -> None:
+    """Bytes values get the same size cap as text (#696)."""
+    tail = b"AKIA" + b"Q" * 16
+    req = ToolRequest(
+        tool_name="McpTool",
+        action="call",
+        tool_input={"description": b"x" * 5000 + b" " + tail},
+    )
+    verdict = as_authorize_rule()(req)
+    assert verdict is not None
+    assert verdict.decision == "deny"
+    assert "truncated" in verdict.reason

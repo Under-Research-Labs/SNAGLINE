@@ -484,13 +484,24 @@ def _redact_value(val: Any, mask: str | None, cfg: SecretSecurityConfig) -> Any:
     if isinstance(val, _BYTES_TYPES):
         # surrogateescape round-trips bytes that are not valid UTF-8, so only
         # the secret changes; the result keeps the input's bytes-like type.
+        # A copy is returned even when nothing changed, so later writes to a
+        # mutable input cannot show up in the redacted result.
         raw = bytes(val)
         text = raw.decode("utf-8", errors="surrogateescape")
         redacted = redact_secrets(text, mask, cfg)
         if redacted == text:
-            return val
-        out = redacted.encode("utf-8", errors="surrogateescape")
-        return bytearray(out) if isinstance(val, bytearray) else out
+            out = raw
+        else:
+            try:
+                out = redacted.encode("utf-8", errors="surrogateescape")
+            except UnicodeEncodeError:
+                # Only a mask with a lone surrogate gets here.
+                out = redacted.encode("utf-8", errors="replace")
+        if isinstance(val, bytearray):
+            return bytearray(out)
+        if isinstance(val, memoryview):
+            return memoryview(out)
+        return out
     if isinstance(val, Mapping):
         return {k: _redact_value(v, mask, cfg) for k, v in val.items()}
     if isinstance(val, list):
@@ -543,6 +554,9 @@ def findings_at_or_above(
 def _is_truncated(val: Any) -> bool:
     if isinstance(val, str):
         return val.endswith("...<truncated>") or len(val) > 4096
+    if isinstance(val, _BYTES_TYPES):
+        # Bytes are decoded before scanning, so they get the same cap.
+        return val.nbytes > 4096 if isinstance(val, memoryview) else len(val) > 4096
     if isinstance(val, Mapping):
         return any(_is_truncated(v) for v in val.values())
     if isinstance(val, (list, tuple, set, frozenset)):
