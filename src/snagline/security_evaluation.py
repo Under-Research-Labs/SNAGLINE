@@ -76,7 +76,11 @@ def evaluate_request(
 
     # Shell threat inspection
     try:
-        from snagline.shell_security import inspect_command, is_shell_request
+        from snagline.shell_security import (
+            command_text,
+            inspect_command,
+            is_shell_request,
+        )
 
         # An uninformative action label must not suppress shell inspection
         # (issue #734): the CLI's `eval` defaults --action to "unknown", so a
@@ -84,7 +88,10 @@ def evaluate_request(
         if is_shell_request(tool_name, action, input_map):
             cmd_text = res_str
             if not cmd_text:
-                cmd_text = str(input_map.get("command") or input_map.get("cmd") or "")
+                raw_cmd = input_map.get("command") or input_map.get("cmd") or ""
+                cmd_text = command_text(raw_cmd)
+                if cmd_text is None:
+                    cmd_text = str(raw_cmd)
             if cmd_text:
                 for sf in inspect_command(cmd_text):
                     findings.append(

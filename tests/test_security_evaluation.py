@@ -31,6 +31,18 @@ def test_evaluate_request_high_risk():
     assert len(res["findings"]) >= 1
 
 
+def test_evaluate_request_bytes_command_matches_its_text():
+    """Issue #1027: a bytes command is inspected as its text, not its repr."""
+
+    def shell_findings(command):
+        res = evaluate_request(tool_name="Bash", tool_input={"command": command})
+        return [f for f in res["findings"] if f["rule_id"] == "destructive_command"]
+
+    expected = shell_findings("rm -rf /")
+    assert expected
+    assert shell_findings(b"rm -rf /") == expected
+
+
 def test_evaluate_request_secret_in_non_resource_argument():
     """Issue #752: secrets must be scanned across all tool_input values, not just
     the extracted resource, so a key pasted into ``content`` is still caught."""

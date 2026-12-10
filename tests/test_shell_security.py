@@ -427,6 +427,20 @@ def test_as_authorize_rule_full_command_truncation_guard() -> None:
     assert "destructive_command" in verdict.reason
 
 
+def test_as_authorize_rule_inspects_a_bytes_command() -> None:
+    """Issue #1027: a bytes tool_input command must not slip past the rule."""
+    rule = as_authorize_rule()
+    req = ToolRequest(
+        tool_name="Bash",
+        action="execute",
+        tool_input={"command": b"rm -rf /"},
+    )
+    verdict = rule(req)
+    assert verdict is not None
+    assert verdict.decision == "deny"
+    assert "destructive_command" in verdict.reason
+
+
 def test_documented_false_negative_indirect_assignment() -> None:
     """Assignment indirection is a known bypass (LIMITATIONS)."""
     findings = inspect_command("x=rm; $x -rf /tmp/nope")

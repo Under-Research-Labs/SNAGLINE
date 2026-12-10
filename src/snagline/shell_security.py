@@ -279,8 +279,21 @@ BUILTIN_RULES: tuple[tuple[str, ShellRuleFn], ...] = (
 BUILTIN_RULE_IDS: frozenset[str] = frozenset(rule_id for rule_id, _ in BUILTIN_RULES)
 
 
+def command_text(command: object) -> str | None:
+    """Return ``command`` as text, decoding a bytes-like command as UTF-8.
+
+    Bytes that are not valid UTF-8 are replaced, so the rest of the command
+    is still inspected. Anything that is neither text nor bytes is ``None``.
+    """
+    if isinstance(command, (bytes, bytearray, memoryview)):
+        return bytes(command).decode("utf-8", errors="replace")
+    if isinstance(command, str):
+        return command
+    return None
+
+
 def inspect_command(
-    command: str | bytes,
+    command: str | bytes | bytearray | memoryview,
     config: ShellThreatConfig | None = None,
     *,
     extra_rules: Sequence[tuple[str, ShellRuleFn]] = (),
@@ -288,13 +301,11 @@ def inspect_command(
     """Inspect ``command`` and return zero or more findings.
 
     Pure function: no subprocess, no ``os.system``, no file writes. Empty or
-    whitespace-only input yields no findings. A bytes command is decoded as
-    UTF-8 and inspected like the same text; bytes that are not valid UTF-8
-    are replaced, so the rest of the command is still inspected.
+    whitespace-only input yields no findings. A bytes command is inspected
+    like its text (see ``command_text``).
     """
-    if isinstance(command, (bytes, bytearray, memoryview)):
-        command = bytes(command).decode("utf-8", errors="replace")
-    if not isinstance(command, str) or not command.strip():
+    text = command_text(command)
+    if text is None or not text.strip():
         return ()
     cfg = config or ShellThreatConfig()
     active_builtin = _active_rule_ids(cfg)
@@ -308,7 +319,7 @@ def inspect_command(
                 continue
             if rule_id in cfg.disabled_rules:
                 continue
-        hit = fn(command)
+        hit = fn(text)
         if hit is None:
             continue
         override = cfg.severity_overrides.get(hit.rule_id)
@@ -416,8 +427,8 @@ def as_authorize_rule(config: ShellThreatConfig | None = None):
         # bypasses when request.resource was bounded (issue #650).
         cmd = request.resource or ""
         if isinstance(request.tool_input, dict):
-            raw = request.tool_input.get("command")
-            if isinstance(raw, str) and len(raw) > len(cmd):
+            raw = command_text(request.tool_input.get("command"))
+            if raw is not None and len(raw) > len(cmd):
                 cmd = raw
         if not cmd:
             return None
