@@ -791,8 +791,6 @@ def test_bytes_leaves_inspected_and_redacted_issue_1022() -> None:
     assert out_buf == b"clean"
 
     # Oversized bytes leaf is flagged as truncated by as_authorize_rule
-    from snagline.authorize import ToolRequest
-
     rule = as_authorize_rule()
     verdict = rule(
         ToolRequest(

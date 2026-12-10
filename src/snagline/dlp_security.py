@@ -573,6 +573,44 @@ def _decode_with_byte_offsets(raw: bytes) -> tuple[str, list[int]]:
     return "".join(chars), offsets
 
 
+def _redact_bytes(
+    payload: bytes | bytearray,
+    cfg: DlpSecurityConfig,
+    mask: str | None,
+) -> bytes | bytearray:
+    """Decode bytes-like payload, redact matched byte spans, and preserve unrelated bytes."""
+    raw = bytes(payload)
+    decoded, offsets = _decode_with_byte_offsets(raw)
+    matches = scan_text(decoded, cfg)
+    if not matches:
+        return bytearray(payload) if isinstance(payload, bytearray) else payload
+    merged: list[DlpMatch] = []
+    for m in matches:
+        if not merged or m.start >= merged[-1].end:
+            merged.append(m)
+        elif m.end > merged[-1].end:
+            prev = merged[-1]
+            merged[-1] = DlpMatch(
+                rule_id=prev.rule_id,
+                severity=prev.severity,
+                start=prev.start,
+                end=m.end,
+                raw_value=decoded[prev.start : m.end],
+                match_type=prev.match_type,
+                redacted_value=prev.redacted_value,
+                value_signature=prev.value_signature,
+            )
+    out = raw
+    for m in reversed(merged):
+        marker = (
+            mask.replace("{rule_id}", m.rule_id)
+            if mask is not None
+            else f"[REDACTED:{m.rule_id}]"
+        )
+        out = out[: offsets[m.start]] + marker.encode("utf-8") + out[offsets[m.end] :]
+    return out if isinstance(payload, bytes) else bytearray(out)
+
+
 def redact_payload(
     payload: Any,
     config: DlpSecurityConfig | None = None,
@@ -585,38 +623,7 @@ def redact_payload(
     if isinstance(payload, str):
         return redact_text(payload, cfg, mask=mask)
     if isinstance(payload, (bytes, bytearray)):
-        raw = bytes(payload)
-        decoded, offsets = _decode_with_byte_offsets(raw)
-        matches = scan_text(decoded, cfg)
-        if not matches:
-            return bytearray(payload) if isinstance(payload, bytearray) else payload
-        merged: list[DlpMatch] = []
-        for m in matches:
-            if not merged or m.start >= merged[-1].end:
-                merged.append(m)
-            elif m.end > merged[-1].end:
-                prev = merged[-1]
-                merged[-1] = DlpMatch(
-                    rule_id=prev.rule_id,
-                    severity=prev.severity,
-                    start=prev.start,
-                    end=m.end,
-                    raw_value=decoded[prev.start : m.end],
-                    match_type=prev.match_type,
-                    redacted_value=prev.redacted_value,
-                    value_signature=prev.value_signature,
-                )
-        out = raw
-        for m in reversed(merged):
-            marker = (
-                mask.replace("{rule_id}", m.rule_id)
-                if mask is not None
-                else f"[REDACTED:{m.rule_id}]"
-            )
-            out = (
-                out[: offsets[m.start]] + marker.encode("utf-8") + out[offsets[m.end] :]
-            )
-        return out if isinstance(payload, bytes) else bytearray(out)
+        return _redact_bytes(payload, cfg, mask)
     if isinstance(payload, Mapping):
         return {k: redact_payload(v, cfg, mask=mask) for k, v in payload.items()}
     if isinstance(payload, tuple):
