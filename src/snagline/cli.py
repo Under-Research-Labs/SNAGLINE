@@ -716,8 +716,9 @@ def _cmd_watch(args: argparse.Namespace) -> int:
             "snagline watch: --episode-id must be a non-empty string",
             file=sys.stderr,
         )
-        return 2
-    cfg = _resolve_config_or_usage(args, "watch")
+        cfg = None
+    else:
+        cfg = _resolve_config_or_usage(args, "watch")
     if cfg is None:
         return 2
     try:
