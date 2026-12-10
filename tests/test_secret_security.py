@@ -623,3 +623,30 @@ def test_bytes_values_inspected_and_redacted_issue_1023() -> None:
     assert isinstance(redacted["nested"][0], bytearray)
     assert b"sk-abcdefghijklmnopqrstuvwxyz123456" not in redacted["nested"][0]
     assert redacted["clean"] == b"hello world"
+
+    # Empty bytes/bytearray return str "" from redact_secrets
+    assert redact_secrets(b"") == ""
+    assert redact_secrets(bytearray()) == ""
+
+    # Multibyte UTF-8 before a secret preserves exact byte offsets in scan_matches
+    prefixed = "café ".encode() + secret
+    matches = scan_matches(prefixed)
+    assert len(matches) == 1
+    assert prefixed[matches[0].start : matches[0].end] == secret
+
+    # Invalid UTF-8 bytes around a secret are preserved byte-for-byte during redaction
+    corrupted_input = b"\xff\xfe " + secret + b" \x80"
+    redacted_corrupted = redact_mapping({"v": corrupted_input})["v"]
+    assert redacted_corrupted.startswith(b"\xff\xfe ")
+    assert redacted_corrupted.endswith(b" \x80")
+    assert secret not in redacted_corrupted
+
+    # Unredacted bytearray is copied rather than aliased
+    clean_buf = bytearray(b"clean")
+    out_buf = redact_mapping({"buf": clean_buf})["buf"]
+    clean_buf[:] = b"sk-abcdefghijklmnopqrstuvwxyz123456"
+    assert out_buf == b"clean"
+
+    # inspect_tool_input scans bytes and bytearray leaves
+    tool_findings = inspect_tool_input({"cmd": b"echo " + secret})
+    assert len(tool_findings) >= 1

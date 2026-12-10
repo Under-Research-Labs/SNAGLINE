@@ -51,6 +51,7 @@ repository, CI, and identity-provider levels.
 
 from __future__ import annotations
 
+import codecs
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -317,6 +318,20 @@ def _normalize_text(text: str | bytes | bytearray) -> str | None:
     return None
 
 
+def _decode_with_byte_offsets(raw: bytes) -> tuple[str, list[int]]:
+    """Decode UTF-8 bytes with replacement and map each char index to a byte offset."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    chars: list[str] = []
+    offsets: list[int] = [0]
+    for idx in range(len(raw)):
+        ch = decoder.decode(raw[idx : idx + 1], final=(idx == len(raw) - 1))
+        if ch:
+            for c in ch:
+                chars.append(c)
+                offsets.append(idx + 1)
+    return "".join(chars), offsets
+
+
 def scan_matches(
     text: str | bytes | bytearray,
     config: SecretSecurityConfig | None = None,
@@ -324,6 +339,24 @@ def scan_matches(
     extra_rules: Sequence[tuple[str, SecretRuleFn]] = (),
 ) -> list[SecretMatch]:
     """Scan string or bytes for secret pattern matches with span offsets."""
+    if isinstance(text, (bytes, bytearray)):
+        raw = bytes(text)
+        if not raw:
+            return []
+        decoded_text, offsets = _decode_with_byte_offsets(raw)
+        cfg = config or SecretSecurityConfig()
+        matches = _scan_matches(decoded_text, cfg, extra_rules)
+        return [
+            SecretMatch(
+                rule_id=m.rule_id,
+                severity=m.severity,
+                start=offsets[m.start],
+                end=offsets[m.end],
+                raw_secret=m.raw_secret,
+                match_type=m.match_type,
+            )
+            for m in matches
+        ]
     decoded = _normalize_text(text)
     if not decoded:
         return []
@@ -387,7 +420,7 @@ def inspect_tool_input(
     findings: list[SecretFinding] = []
 
     def _walk(val: Any) -> None:
-        if isinstance(val, str):
+        if isinstance(val, (str, bytes, bytearray)):
             findings.extend(inspect_text(val, cfg, extra_rules=extra_rules))
         elif isinstance(val, Mapping):
             try:
@@ -442,8 +475,10 @@ def redact_secrets(
     Preserves surrounding text and non-secret structure.
     """
     decoded = _normalize_text(text)
-    if decoded is None or not decoded:
+    if decoded is None:
         return text  # type: ignore[return-value]
+    if not decoded:
+        return ""
 
     cfg = config or SecretSecurityConfig()
     matches = _scan_matches(decoded, cfg, extra_rules)
@@ -488,12 +523,38 @@ def _redact_value(val: Any, mask: str | None, cfg: SecretSecurityConfig) -> Any:
     if isinstance(val, str):
         return redact_secrets(val, mask, cfg)
     if isinstance(val, (bytes, bytearray)):
-        decoded = bytes(val).decode("utf-8", errors="replace")
-        redacted = redact_secrets(decoded, mask, cfg)
-        if redacted != decoded:
-            encoded = redacted.encode("utf-8")
-            return encoded if isinstance(val, bytes) else bytearray(encoded)
-        return val
+        raw = bytes(val)
+        decoded, offsets = _decode_with_byte_offsets(raw)
+        matches = _scan_matches(decoded, cfg, ())
+        if not matches:
+            return bytearray(val) if isinstance(val, bytearray) else val
+        merged: list[SecretMatch] = []
+        for m in matches:
+            if not merged or m.start >= merged[-1].end:
+                merged.append(m)
+            elif m.end > merged[-1].end:
+                prev = merged[-1]
+                merged[-1] = SecretMatch(
+                    rule_id=prev.rule_id,
+                    severity=prev.severity,
+                    start=prev.start,
+                    end=m.end,
+                    raw_secret=decoded[prev.start : m.end],
+                    match_type=prev.match_type,
+                )
+        out = raw
+        for m in reversed(merged):
+            replacement = (
+                mask.replace("{rule_id}", m.rule_id)
+                if mask is not None
+                else f"[REDACTED:{m.rule_id}]"
+            )
+            out = (
+                out[: offsets[m.start]]
+                + replacement.encode("utf-8")
+                + out[offsets[m.end] :]
+            )
+        return out if isinstance(val, bytes) else bytearray(out)
     if isinstance(val, Mapping):
         return {k: _redact_value(v, mask, cfg) for k, v in val.items()}
     if isinstance(val, list):
