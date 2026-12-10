@@ -759,3 +759,20 @@ def test_dlp_config_accepts_builtin_and_secret_ids() -> None:
     assert cfg.enabled_rules == frozenset({"us_ssn", "secret:aws_access_key"})
     matches = scan_text("SSN 123-45-6789", cfg)
     assert [m.rule_id for m in matches] == ["us_ssn"]
+
+
+def test_bytes_leaves_inspected_and_redacted_issue_1022() -> None:
+    """Bytes leaves inside payloads must be decoded, scanned, and redacted (#1022)."""
+    ssn = b"123-45-6789"
+    findings = inspect_payload({"k": ssn, "nested": [bytearray(ssn)]})
+    assert len(findings) == 2
+    assert all(f.rule_id == "us_ssn" for f in findings)
+    assert {f.path for f in findings} == {"k", "nested[0]"}
+
+    redacted = redact_payload({"k": ssn, "nested": [bytearray(ssn)], "ok": b"hello"})
+    assert isinstance(redacted["k"], bytes)
+    assert b"123-45-6789" not in redacted["k"]
+    assert b"REDACTED:us_ssn" in redacted["k"]
+    assert isinstance(redacted["nested"][0], bytearray)
+    assert b"123-45-6789" not in redacted["nested"][0]
+    assert redacted["ok"] == b"hello"

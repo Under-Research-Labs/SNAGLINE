@@ -424,8 +424,13 @@ def inspect_payload(
     cfg = config or DlpSecurityConfig()
     findings: list[DlpFinding] = []
 
-    if isinstance(payload, str):
-        matches = scan_text(payload, cfg, extra_rules=extra_rules)
+    if isinstance(payload, (str, bytes, bytearray)):
+        text = (
+            bytes(payload).decode("utf-8", errors="replace")
+            if isinstance(payload, (bytes, bytearray))
+            else payload
+        )
+        matches = scan_text(text, cfg, extra_rules=extra_rules)
         for m in matches:
             sig = (
                 m.value_signature
@@ -564,6 +569,13 @@ def redact_payload(
 
     if isinstance(payload, str):
         return redact_text(payload, cfg, mask=mask)
+    if isinstance(payload, (bytes, bytearray)):
+        decoded = bytes(payload).decode("utf-8", errors="replace")
+        redacted = redact_text(decoded, cfg, mask=mask)
+        if redacted != decoded:
+            encoded = redacted.encode("utf-8")
+            return encoded if isinstance(payload, bytes) else bytearray(encoded)
+        return payload
     if isinstance(payload, Mapping):
         return {k: redact_payload(v, cfg, mask=mask) for k, v in payload.items()}
     if isinstance(payload, tuple):
