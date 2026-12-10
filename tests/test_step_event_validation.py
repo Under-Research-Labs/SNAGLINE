@@ -53,3 +53,21 @@ def test_step_event_accepts_non_empty_identity_strings() -> None:
     )
     assert ev.step_id == "step-1"
     assert ev.episode_id == "ep-1"
+
+
+def test_continuum_adapter_rejects_empty_run_id() -> None:
+    from snagline.adapters.continuum_adapter import ContinuumAdapter
+
+    with pytest.raises(ValueError, match="run_id must be a non-empty string"):
+        ContinuumAdapter(monitor=object(), storage=object(), run_id="")
+
+
+def test_cli_watch_rejects_empty_episode_id(capsys: pytest.CaptureFixture[str]) -> None:
+    import argparse
+
+    from snagline.cli import _cmd_watch
+
+    args = argparse.Namespace(episode_id="", file=None, follow=False, heartbeat=None)
+    rc = _cmd_watch(args)
+    assert rc == 2
+    assert "non-empty string" in capsys.readouterr().err

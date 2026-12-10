@@ -709,6 +709,14 @@ def _iter_lines(
 def _cmd_watch(args: argparse.Namespace) -> int:
     # Resolve the effective config once (config file -> SNAGLINE_* env) so
     # log_format and every other knob layer identically across subcommands.
+    if args.episode_id is not None and (
+        not isinstance(args.episode_id, str) or not args.episode_id
+    ):
+        print(
+            "snagline watch: --episode-id must be a non-empty string",
+            file=sys.stderr,
+        )
+        return 2
     cfg = _resolve_config_or_usage(args, "watch")
     if cfg is None:
         return 2
