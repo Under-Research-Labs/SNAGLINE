@@ -308,21 +308,31 @@ def _active_rule_ids(cfg: SecretSecurityConfig) -> frozenset[str]:
 # ---------------------------------------------------------------------------
 
 
+def _normalize_text(text: str | bytes | bytearray) -> str | None:
+    """Decode bytes-like values to text; return None for unsupported types."""
+    if isinstance(text, (bytes, bytearray)):
+        return bytes(text).decode("utf-8", errors="replace")
+    if isinstance(text, str):
+        return text
+    return None
+
+
 def scan_matches(
-    text: str,
+    text: str | bytes | bytearray,
     config: SecretSecurityConfig | None = None,
     *,
     extra_rules: Sequence[tuple[str, SecretRuleFn]] = (),
 ) -> list[SecretMatch]:
-    """Scan string for secret pattern matches with span offsets."""
-    if not text:
+    """Scan string or bytes for secret pattern matches with span offsets."""
+    decoded = _normalize_text(text)
+    if not decoded:
         return []
     cfg = config or SecretSecurityConfig()
-    return _scan_matches(text, cfg, extra_rules)
+    return _scan_matches(decoded, cfg, extra_rules)
 
 
 def inspect_text(
-    text: str,
+    text: str | bytes | bytearray,
     config: SecretSecurityConfig | None = None,
     *,
     extra_rules: Sequence[tuple[str, SecretRuleFn]] = (),
@@ -332,11 +342,12 @@ def inspect_text(
     The raw secret is never included in the returned findings. A one-way
     SHA-256 hash digest is provided instead.
     """
-    if not isinstance(text, str) or not text.strip():
+    decoded = _normalize_text(text)
+    if decoded is None or not decoded.strip():
         return ()
 
     cfg = config or SecretSecurityConfig()
-    matches = _scan_matches(text, cfg, extra_rules)
+    matches = _scan_matches(decoded, cfg, extra_rules)
     findings: list[SecretFinding] = []
 
     for m in matches:
@@ -419,7 +430,7 @@ def inspect_tool_input(
 
 
 def redact_secrets(
-    text: str,
+    text: str | bytes | bytearray,
     mask: str | None = None,
     config: SecretSecurityConfig | None = None,
     *,
@@ -430,13 +441,14 @@ def redact_secrets(
     If ``mask`` is ``None``, defaults to ``"[REDACTED:{rule_id}]"``.
     Preserves surrounding text and non-secret structure.
     """
-    if not isinstance(text, str) or not text:
-        return text
+    decoded = _normalize_text(text)
+    if decoded is None or not decoded:
+        return text  # type: ignore[return-value]
 
     cfg = config or SecretSecurityConfig()
-    matches = _scan_matches(text, cfg, extra_rules)
+    matches = _scan_matches(decoded, cfg, extra_rules)
     if not matches:
-        return text
+        return decoded
 
     # Merge overlapping or adjacent matches
     merged: list[SecretMatch] = []
@@ -453,14 +465,14 @@ def redact_secrets(
                     severity=prev.severity,
                     start=prev.start,
                     end=m.end,
-                    raw_secret=text[prev.start : m.end],
+                    raw_secret=decoded[prev.start : m.end],
                     match_type=prev.match_type,
                 )
         else:
             merged.append(m)
 
     # Build redacted string from back to front to preserve slice offsets
-    result = text
+    result = decoded
     for m in reversed(merged):
         replacement = (
             mask.replace("{rule_id}", m.rule_id)
@@ -475,6 +487,13 @@ def redact_secrets(
 def _redact_value(val: Any, mask: str | None, cfg: SecretSecurityConfig) -> Any:
     if isinstance(val, str):
         return redact_secrets(val, mask, cfg)
+    if isinstance(val, (bytes, bytearray)):
+        decoded = bytes(val).decode("utf-8", errors="replace")
+        redacted = redact_secrets(decoded, mask, cfg)
+        if redacted != decoded:
+            encoded = redacted.encode("utf-8")
+            return encoded if isinstance(val, bytes) else bytearray(encoded)
+        return val
     if isinstance(val, Mapping):
         return {k: _redact_value(v, mask, cfg) for k, v in val.items()}
     if isinstance(val, list):

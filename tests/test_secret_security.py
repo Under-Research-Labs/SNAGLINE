@@ -599,3 +599,27 @@ def test_secret_config_rejects_invalid_severity_fields() -> None:
 
     with pytest.raises(ValueError, match="invalid severity override"):
         SecretSecurityConfig(severity_overrides={"aws_access_key": "bogus"})  # type: ignore[arg-type,dict-item]
+
+
+def test_bytes_values_inspected_and_redacted_issue_1023() -> None:
+    """Bytes-like secrets must be decoded, inspected, and redacted (#1023)."""
+    secret = b"sk-abcdefghijklmnopqrstuvwxyz123456"
+    assert inspect_text(secret) == inspect_text("sk-abcdefghijklmnopqrstuvwxyz123456")
+    assert len(inspect_text(secret)) >= 1
+    assert len(scan_matches(secret)) >= 1
+    assert inspect_text(b"   ") == ()
+    assert scan_matches(b"") == []
+
+    redacted = redact_mapping(
+        {
+            "k": secret,
+            "nested": [bytearray(secret)],
+            "clean": b"hello world",
+        }
+    )
+    assert isinstance(redacted["k"], bytes)
+    assert b"sk-abcdefghijklmnopqrstuvwxyz123456" not in redacted["k"]
+    assert b"REDACTED" in redacted["k"]
+    assert isinstance(redacted["nested"][0], bytearray)
+    assert b"sk-abcdefghijklmnopqrstuvwxyz123456" not in redacted["nested"][0]
+    assert redacted["clean"] == b"hello world"
