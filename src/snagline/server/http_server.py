@@ -283,6 +283,22 @@ def _resolve_read_timeout(explicit: float | None) -> float:
     return value
 
 
+def _validate_max_episodes(value: object) -> int:
+    """Return ``value`` as the episode table cap, or raise ``ValueError``.
+
+    Issue #1019: ``max(1, int(value))`` took a bool (``True`` became a cap of
+    1), parsed a numeric string, truncated a fraction and silently turned 0 or
+    a negative cap into 1, so a wrong knob changed how many episodes the gauge
+    tracks without a word. Same shape as the ``max_versions`` guard in
+    ``baseline_store``.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"max_episodes must be an integer >= 1; got {value!r}")
+    if value < 1:
+        raise ValueError(f"max_episodes must be an integer >= 1; got {value!r}")
+    return value
+
+
 def _resolve_episode_ttl(explicit: float | None) -> float | None:
     """Pick the effective episode TTL for the sidecar gauge (issue #173).
 
@@ -399,7 +415,7 @@ class SidecarMetricsCollector:
         # the table stays ids-plus-a-float, never content, and the same cap
         # continues to bound memory (issue #173).
         self._episodes: OrderedDict[str, float] = OrderedDict()
-        self._max_episodes = max(1, int(max_episodes))
+        self._max_episodes = _validate_max_episodes(max_episodes)
         if episode_ttl_seconds is not None and (
             isinstance(episode_ttl_seconds, bool)
             or not isinstance(episode_ttl_seconds, (int, float))
