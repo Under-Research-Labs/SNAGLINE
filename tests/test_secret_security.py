@@ -650,3 +650,7 @@ def test_bytes_values_inspected_and_redacted_issue_1023() -> None:
     # inspect_tool_input scans bytes and bytearray leaves
     tool_findings = inspect_tool_input({"cmd": b"echo " + secret})
     assert len(tool_findings) >= 1
+    assert len(inspect_text(bytearray(secret))) >= 1
+    assert len(scan_matches(bytearray(secret))) >= 1
+    assert "REDACTED" in redact_secrets(secret)
+    assert "REDACTED" in redact_secrets(bytearray(secret))

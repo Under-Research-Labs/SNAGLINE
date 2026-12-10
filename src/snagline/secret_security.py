@@ -462,6 +462,47 @@ def inspect_tool_input(
 # ---------------------------------------------------------------------------
 
 
+def _merge_matches(matches: Sequence[SecretMatch], text: str) -> list[SecretMatch]:
+    """Merge overlapping matches while preserving earlier rule metadata."""
+    merged: list[SecretMatch] = []
+    for m in matches:
+        if not merged or m.start >= merged[-1].end:
+            merged.append(m)
+        elif m.end > merged[-1].end:
+            prev = merged[-1]
+            merged[-1] = SecretMatch(
+                rule_id=prev.rule_id,
+                severity=prev.severity,
+                start=prev.start,
+                end=m.end,
+                raw_secret=text[prev.start : m.end],
+                match_type=prev.match_type,
+            )
+    return merged
+
+
+def _format_replacement(rule_id: str, mask: str | None) -> str:
+    if mask is not None:
+        return mask.replace("{rule_id}", rule_id)
+    return f"[REDACTED:{rule_id}]"
+
+
+def _redact_bytes(
+    val: bytes | bytearray, mask: str | None, cfg: SecretSecurityConfig
+) -> bytes | bytearray:
+    raw = bytes(val)
+    decoded, offsets = _decode_with_byte_offsets(raw)
+    matches = _scan_matches(decoded, cfg, ())
+    if not matches:
+        return bytearray(val) if isinstance(val, bytearray) else val
+    merged = _merge_matches(matches, decoded)
+    out = raw
+    for m in reversed(merged):
+        replacement = _format_replacement(m.rule_id, mask).encode("utf-8")
+        out = out[: offsets[m.start]] + replacement + out[offsets[m.end] :]
+    return out if isinstance(val, bytes) else bytearray(out)
+
+
 def redact_secrets(
     text: str | bytes | bytearray,
     mask: str | None = None,
@@ -485,86 +526,25 @@ def redact_secrets(
     if not matches:
         return decoded
 
-    # Merge overlapping or adjacent matches
-    merged: list[SecretMatch] = []
-    for m in matches:
-        if not merged:
-            merged.append(m)
-            continue
-        prev = merged[-1]
-        if m.start < prev.end:
-            # Overlapping match: extend end if necessary
-            if m.end > prev.end:
-                merged[-1] = SecretMatch(
-                    rule_id=prev.rule_id,
-                    severity=prev.severity,
-                    start=prev.start,
-                    end=m.end,
-                    raw_secret=decoded[prev.start : m.end],
-                    match_type=prev.match_type,
-                )
-        else:
-            merged.append(m)
-
-    # Build redacted string from back to front to preserve slice offsets
     result = decoded
-    for m in reversed(merged):
-        replacement = (
-            mask.replace("{rule_id}", m.rule_id)
-            if mask is not None
-            else f"[REDACTED:{m.rule_id}]"
-        )
+    for m in reversed(_merge_matches(matches, decoded)):
+        replacement = _format_replacement(m.rule_id, mask)
         result = result[: m.start] + replacement + result[m.end :]
-
     return result
+
+
+_SEQUENCE_CONTAINERS = (list, tuple, set, frozenset)
 
 
 def _redact_value(val: Any, mask: str | None, cfg: SecretSecurityConfig) -> Any:
     if isinstance(val, str):
         return redact_secrets(val, mask, cfg)
     if isinstance(val, (bytes, bytearray)):
-        raw = bytes(val)
-        decoded, offsets = _decode_with_byte_offsets(raw)
-        matches = _scan_matches(decoded, cfg, ())
-        if not matches:
-            return bytearray(val) if isinstance(val, bytearray) else val
-        merged: list[SecretMatch] = []
-        for m in matches:
-            if not merged or m.start >= merged[-1].end:
-                merged.append(m)
-            elif m.end > merged[-1].end:
-                prev = merged[-1]
-                merged[-1] = SecretMatch(
-                    rule_id=prev.rule_id,
-                    severity=prev.severity,
-                    start=prev.start,
-                    end=m.end,
-                    raw_secret=decoded[prev.start : m.end],
-                    match_type=prev.match_type,
-                )
-        out = raw
-        for m in reversed(merged):
-            replacement = (
-                mask.replace("{rule_id}", m.rule_id)
-                if mask is not None
-                else f"[REDACTED:{m.rule_id}]"
-            )
-            out = (
-                out[: offsets[m.start]]
-                + replacement.encode("utf-8")
-                + out[offsets[m.end] :]
-            )
-        return out if isinstance(val, bytes) else bytearray(out)
+        return _redact_bytes(val, mask, cfg)
     if isinstance(val, Mapping):
         return {k: _redact_value(v, mask, cfg) for k, v in val.items()}
-    if isinstance(val, list):
-        return [_redact_value(item, mask, cfg) for item in val]
-    if isinstance(val, tuple):
-        return tuple(_redact_value(item, mask, cfg) for item in val)
-    if isinstance(val, set):
-        return {_redact_value(item, mask, cfg) for item in val}
-    if isinstance(val, frozenset):
-        return frozenset(_redact_value(item, mask, cfg) for item in val)
+    if isinstance(val, _SEQUENCE_CONTAINERS):
+        return type(val)(_redact_value(item, mask, cfg) for item in val)
     return val
 
 
