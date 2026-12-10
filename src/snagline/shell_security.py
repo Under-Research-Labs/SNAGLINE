@@ -280,7 +280,7 @@ BUILTIN_RULE_IDS: frozenset[str] = frozenset(rule_id for rule_id, _ in BUILTIN_R
 
 
 def inspect_command(
-    command: str,
+    command: str | bytes,
     config: ShellThreatConfig | None = None,
     *,
     extra_rules: Sequence[tuple[str, ShellRuleFn]] = (),
@@ -288,8 +288,12 @@ def inspect_command(
     """Inspect ``command`` and return zero or more findings.
 
     Pure function: no subprocess, no ``os.system``, no file writes. Empty or
-    whitespace-only input yields no findings.
+    whitespace-only input yields no findings. A bytes command is decoded as
+    UTF-8 and inspected like the same text; bytes that are not valid UTF-8
+    are replaced, so the rest of the command is still inspected.
     """
+    if isinstance(command, (bytes, bytearray, memoryview)):
+        command = bytes(command).decode("utf-8", errors="replace")
     if not isinstance(command, str) or not command.strip():
         return ()
     cfg = config or ShellThreatConfig()

