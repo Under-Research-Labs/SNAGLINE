@@ -706,7 +706,7 @@ def _iter_lines(
                 return
 
 
-def _resolve_watch_config(args: argparse.Namespace) -> MonitorConfig | None:
+def _resolve_watch_config(args: argparse.Namespace) -> Config | None:
     if args.episode_id is not None and (
         not isinstance(args.episode_id, str) or not args.episode_id
     ):
