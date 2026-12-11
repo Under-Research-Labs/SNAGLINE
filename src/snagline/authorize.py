@@ -136,7 +136,7 @@ class ToolRequest:
     ``"content" in request.tool_input`` still answers "was content
     supplied?".
 
-    The structural cap bounds the retained copy: strings longer than
+    The structural cap bounds the retained copy: strings and byte values longer than
     :data:`_MAX_RESOURCE_CHARS` are truncated and containers deeper than
     :data:`_REDACT_DEPTH` collapse, so a request never holds an unbounded
     body even in memory.
@@ -293,6 +293,8 @@ def _redact_value(value: Any, depth: int) -> Any:
         return frozenset(items) if isinstance(value, frozenset) else set(items)
     if isinstance(value, str) and len(value) > _MAX_RESOURCE_CHARS:
         return value[:_MAX_RESOURCE_CHARS] + "...<truncated>"
+    if isinstance(value, (bytes, bytearray)):
+        return _CONTENT_MARKER
     return value
 
 
@@ -321,6 +323,11 @@ def _cap_value(value: Any, depth: int) -> Any:
         return frozenset(items) if isinstance(value, frozenset) else set(items)
     if isinstance(value, str) and len(value) > _MAX_RESOURCE_CHARS:
         return value[:_MAX_RESOURCE_CHARS] + "...<truncated>"
+    if isinstance(value, (bytes, bytearray)):
+        snapshot = bytes(value[: _MAX_RESOURCE_CHARS + 1])
+        if len(snapshot) > _MAX_RESOURCE_CHARS:
+            return snapshot[:_MAX_RESOURCE_CHARS] + b"...<truncated>"
+        return snapshot
     return value
 
 

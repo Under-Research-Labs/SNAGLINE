@@ -318,25 +318,35 @@ def _normalize_text(text: str | bytes | bytearray) -> str | None:
     return None
 
 
-def _decode_with_byte_offsets(raw: bytes) -> tuple[str, list[int]]:
-    """Decode UTF-8 bytes with replacement and map each char index to a byte offset."""
+def _byte_offsets(raw: bytes, positions: set[int]) -> dict[int, int]:
+    """Map only the requested decoded character boundaries to byte offsets."""
+    offsets = {0: 0} if 0 in positions else {}
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    chars: list[str] = []
-    offsets: list[int] = [0]
-    for idx in range(len(raw)):
-        chunk = decoder.decode(raw[idx : idx + 1])
-        if chunk:
-            # Two characters mean the new byte ended a malformed prefix and
-            # was decoded separately. The replacement spans only the prefix.
-            if len(chunk) == 2:
-                offsets.append(idx)
-            chars.append(chunk)
-            offsets.append(idx + 1)
-    tail = decoder.decode(b"", final=True)
-    if tail:
-        chars.append(tail)
-        offsets.append(len(raw))
-    return "".join(chars), offsets
+    position = 0
+    start = 0
+    for idx in range(len(raw) + 1):
+        if len(offsets) == len(positions):
+            break
+        chunk = decoder.decode(raw[idx : idx + 1], final=idx == len(raw))
+        if not chunk:
+            continue
+        pending, _ = decoder.getstate()
+        end = min(idx + 1, len(raw)) - len(pending)
+        for _ in chunk[:-1]:
+            # When one byte emits several characters, all but the last came
+            # from malformed prefixes. Strict decoding gives each prefix's width.
+            try:
+                raw[start:end].decode("utf-8")
+            except UnicodeDecodeError as error:
+                start += error.end
+            position += 1
+            if position in positions:
+                offsets[position] = start
+        start = end
+        position += 1
+        if position in positions:
+            offsets[position] = end
+    return offsets
 
 
 def scan_matches(
@@ -350,9 +360,10 @@ def scan_matches(
         raw = bytes(text)
         if not raw:
             return []
-        decoded_text, offsets = _decode_with_byte_offsets(raw)
+        decoded_text = raw.decode("utf-8", errors="replace")
         cfg = config or SecretSecurityConfig()
         matches = _scan_matches(decoded_text, cfg, extra_rules)
+        offsets = _byte_offsets(raw, {pos for m in matches for pos in (m.start, m.end)})
         return [
             SecretMatch(
                 rule_id=m.rule_id,
@@ -498,16 +509,21 @@ def _redact_bytes(
     val: bytes | bytearray, mask: str | None, cfg: SecretSecurityConfig
 ) -> bytes | bytearray:
     raw = bytes(val)
-    decoded, offsets = _decode_with_byte_offsets(raw)
+    decoded = raw.decode("utf-8", errors="replace")
     matches = _scan_matches(decoded, cfg, ())
     if not matches:
         return bytearray(raw) if isinstance(val, bytearray) else val
     merged = _merge_matches(matches, decoded)
-    out = raw
-    for m in reversed(merged):
-        replacement = _format_replacement(m.rule_id, mask).encode("utf-8")
-        out = out[: offsets[m.start]] + replacement + out[offsets[m.end] :]
-    return out if isinstance(val, bytes) else bytearray(out)
+    offsets = _byte_offsets(raw, {pos for m in merged for pos in (m.start, m.end)})
+    chunks: list[bytes] = []
+    cursor = 0
+    for m in merged:
+        chunks.append(raw[cursor : offsets[m.start]])
+        chunks.append(_format_replacement(m.rule_id, mask).encode("utf-8"))
+        cursor = offsets[m.end]
+    chunks.append(raw[cursor:])
+    result = b"".join(chunks)
+    return result if isinstance(val, bytes) else bytearray(result)
 
 
 def redact_secrets(
@@ -540,7 +556,7 @@ def redact_secrets(
     return result
 
 
-_SEQUENCE_CONTAINERS = (list, tuple, set, frozenset)
+_SEQUENCE_CONTAINERS = (list, set, frozenset)
 
 
 def _redact_value(val: Any, mask: str | None, cfg: SecretSecurityConfig) -> Any:
@@ -550,6 +566,8 @@ def _redact_value(val: Any, mask: str | None, cfg: SecretSecurityConfig) -> Any:
         return _redact_bytes(val, mask, cfg)
     if isinstance(val, Mapping):
         return {k: _redact_value(v, mask, cfg) for k, v in val.items()}
+    if isinstance(val, tuple):
+        return tuple(_redact_value(item, mask, cfg) for item in val)
     if isinstance(val, _SEQUENCE_CONTAINERS):
         return type(val)(_redact_value(item, mask, cfg) for item in val)
     return val
@@ -560,7 +578,7 @@ def redact_mapping(
     mask: str | None = None,
     config: SecretSecurityConfig | None = None,
 ) -> dict[str, Any]:
-    """Recursively redact secrets across dictionary values."""
+    """Recursively redact dictionary values, normalizing tuple subclasses to tuples."""
     if not isinstance(mapping, Mapping):
         return {}
 
@@ -592,8 +610,12 @@ def findings_at_or_above(
 
 
 def _is_truncated(val: Any) -> bool:
+    from snagline.authorize import _MAX_RESOURCE_CHARS
+
     if isinstance(val, str):
-        return val.endswith("...<truncated>") or len(val) > 4096
+        return val.endswith("...<truncated>") or len(val) > _MAX_RESOURCE_CHARS
+    if isinstance(val, (bytes, bytearray)):
+        return val.endswith(b"...<truncated>") or len(val) > _MAX_RESOURCE_CHARS
     if isinstance(val, Mapping):
         return any(_is_truncated(v) for v in val.values())
     if isinstance(val, (list, tuple, set, frozenset)):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import re
+from typing import NamedTuple
 
 import pytest
 
@@ -17,7 +18,7 @@ from snagline.secret_security import (
     SecretFinding,
     SecretMatch,
     SecretSecurityConfig,
-    _decode_with_byte_offsets,
+    _byte_offsets,
     as_authorize_rule,
     findings_at_or_above,
     inspect_text,
@@ -603,16 +604,53 @@ def test_secret_config_rejects_invalid_severity_fields() -> None:
 
 
 @pytest.mark.parametrize(
-    ("raw", "decoded", "offsets"),
+    ("raw", "offsets"),
     [
-        ("éA".encode(), "éA", [0, 2, 3]),
-        (b"\xe2\x82A", "\ufffdA", [0, 2, 3]),
-        (b"\xe2\xff", "\ufffd\ufffd", [0, 1, 2]),
-        (b"A\xe2\x82", "A\ufffd", [0, 1, 3]),
+        ("éA".encode(), [0, 2, 3]),
+        (b"\xe2\x82A", [0, 2, 3]),
+        (b"\xe2\xff", [0, 1, 2]),
+        (b"A\xe2\x82", [0, 1, 3]),
+        (b"\xe2\x82" + "éA".encode(), [0, 2, 4, 5]),
+        (b"\xed\xba\x98A", [0, 1, 2, 3, 4]),
+        (b"\xed\xba", [0, 1, 2]),
     ],
 )
-def test_decode_with_byte_offsets(raw: bytes, decoded: str, offsets: list[int]) -> None:
-    assert _decode_with_byte_offsets(raw) == (decoded, offsets)
+def test_byte_offsets(raw: bytes, offsets: list[int]) -> None:
+    assert _byte_offsets(raw, set(range(len(offsets)))) == dict(enumerate(offsets))
+
+
+def test_byte_offsets_store_only_requested_boundaries() -> None:
+    raw = "é".encode() * 10_000
+    assert _byte_offsets(raw, {1, 9_999}) == {1: 2, 9_999: 19_998}
+
+
+def test_byte_tool_input_is_snapshotted_and_capped() -> None:
+    value = bytearray(b"sample")
+    request = ToolRequest.from_tool_input("Example", {"data": value})
+    value[:] = b"changed"
+    assert request.tool_input["data"] == b"sample"
+    assert "sample" not in repr(request)
+
+    at_limit = ToolRequest.from_tool_input("Example", {"data": b"A" * 4096})
+    over_limit = ToolRequest.from_tool_input("Example", {"data": b"A" * 4097})
+    assert at_limit.tool_input["data"] == b"A" * 4096
+    assert over_limit.tool_input["data"] == b"A" * 4096 + b"...<truncated>"
+    assert as_authorize_rule()(at_limit) is None
+    verdict = as_authorize_rule()(over_limit)
+    assert verdict is not None
+    assert (
+        verdict.reason == "resource or payload exceeds maximum length or is truncated"
+    )
+
+
+def test_redact_mapping_accepts_tuple_subclasses() -> None:
+    class Record(NamedTuple):
+        label: str
+        data: bytes
+
+    assert redact_mapping({"row": Record("sample", b"data")}) == {
+        "row": ("sample", b"data")
+    }
 
 
 def test_bytes_values_inspected_and_redacted_issue_1023() -> None:
