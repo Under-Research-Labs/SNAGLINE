@@ -102,6 +102,29 @@ def _reject_unimplemented_detector_settings(detector_settings: dict[str, Any]) -
         )
 
 
+def _validate_identifier(raw: dict[str, Any], field_name: str, default: str) -> str:
+    """Return the policy's ``name`` or ``version``, which must be a real string.
+
+    Neither is coerced with str() (issue #1047): a templating mistake used to
+    yield a policy named "None" or a version "1", accepted in silence. An
+    absent key keeps its default. Whitespace-only counts as empty:
+    compile_policy uses the name as the policy_id, and a blank one is as hard
+    to find as "None".
+    """
+    if field_name not in raw:
+        return default
+    val = raw[field_name]
+    if not isinstance(val, str):
+        raise PolicyValidationError(
+            f"Field {field_name!r} must be a non-empty string; got {type(val).__name__}"
+        )
+    if not val.strip():
+        raise PolicyValidationError(
+            f"Field {field_name!r} must be a non-empty string; got {val!r}"
+        )
+    return val
+
+
 def validate_policy_dict(raw: dict[str, Any]) -> SecurityPolicySchema:
     """Strictly validate a raw policy dictionary against the security schema."""
     if not isinstance(raw, dict):
@@ -114,28 +137,9 @@ def validate_policy_dict(raw: dict[str, Any]) -> SecurityPolicySchema:
         if k not in KNOWN_POLICY_FIELDS:
             raise PolicyValidationError(f"Unknown field in security policy: {k!r}")
 
-    # 2. Version and name validation. Neither is coerced with str() (issue
-    # #1047): a templating mistake used to yield a policy named "None" or a
-    # version "1", accepted in silence. An absent key keeps its default.
-    def _validate_identifier(field_name: str, default: str) -> str:
-        if field_name not in raw:
-            return default
-        val = raw[field_name]
-        if not isinstance(val, str):
-            raise PolicyValidationError(
-                f"Field {field_name!r} must be a non-empty string; "
-                f"got {type(val).__name__}"
-            )
-        # Whitespace-only counts as empty: compile_policy uses the name as the
-        # policy_id, and a blank one is as hard to find as "None".
-        if not val.strip():
-            raise PolicyValidationError(
-                f"Field {field_name!r} must be a non-empty string; got {val!r}"
-            )
-        return val
-
-    version = _validate_identifier("version", "1.0")
-    name = _validate_identifier("name", "default_security_policy")
+    # 2. Version and name validation
+    version = _validate_identifier(raw, "version", "1.0")
+    name = _validate_identifier(raw, "name", "default_security_policy")
 
     # 3. Profile & Default decision validation
     profile = raw.get("profile")
