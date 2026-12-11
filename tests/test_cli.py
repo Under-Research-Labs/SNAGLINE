@@ -47,7 +47,14 @@ def test_build_sinks_slack_and_pagerduty():
     from snagline.cli import _build_sinks
 
     assert isinstance(
-        _build_sinks(_args(sink="slack", slack_url="u"), Config()).pop(), SlackSink
+        _build_sinks(
+            _args(
+                sink="slack",
+                slack_url="https://hooks.slack.com/services/T000/B000/secret",
+            ),
+            Config(),
+        ).pop(),
+        SlackSink,
     )
     assert isinstance(
         _build_sinks(_args(sink="pagerduty", pagerduty_key="k"), Config()).pop(),

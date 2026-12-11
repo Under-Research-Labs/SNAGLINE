@@ -16,15 +16,24 @@ from snagline.sinks.pagerduty import PagerDutySink
 from snagline.sinks.slack import SlackSink
 from snagline.sinks.webhook import WebhookSink
 
+_FACTORIES: dict[str, Callable[[str], AlertSink]] = {
+    "webhook": lambda destination: WebhookSink(destination),
+    "slack": lambda destination: SlackSink(destination),
+    "pagerduty": lambda destination: PagerDutySink(destination),
+}
 
-@pytest.fixture(params=["webhook", "slack", "pagerduty"])
+# Each sink's canonical destination shape. SlackSink only accepts an https
+# hooks.slack.com webhook (issue #1041), so it needs its own example.
+_VALID_DESTINATIONS: dict[str, str] = {
+    "webhook": "http://localhost",
+    "slack": "https://hooks.slack.com/services/T000/B000/secret",
+    "pagerduty": "routing-key-1234",
+}
+
+
+@pytest.fixture(params=sorted(_FACTORIES))
 def make_sink(request: pytest.FixtureRequest) -> Callable[[str], AlertSink]:
-    factories: dict[str, Callable[[str], AlertSink]] = {
-        "webhook": lambda destination: WebhookSink(destination),
-        "slack": lambda destination: SlackSink(destination),
-        "pagerduty": lambda destination: PagerDutySink(destination),
-    }
-    return factories[request.param]
+    return _FACTORIES[request.param]
 
 
 @pytest.mark.parametrize("destination", ["", "   ", "\t\n", " \t \n "])
@@ -36,14 +45,7 @@ def test_empty_destination_rejected_at_construction(
 
 
 @pytest.mark.parametrize(
-    "destination",
-    [
-        "http://localhost",
-        "https://hooks.slack.com/services/T000/B000/secret",
-        "routing-key-1234",
-    ],
+    ("sink_name", "destination"), sorted(_VALID_DESTINATIONS.items())
 )
-def test_valid_destination_accepted(
-    make_sink: Callable[[str], AlertSink], destination: str
-) -> None:
-    make_sink(destination)
+def test_valid_destination_accepted(sink_name: str, destination: str) -> None:
+    _FACTORIES[sink_name](destination)

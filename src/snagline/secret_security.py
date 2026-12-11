@@ -394,6 +394,8 @@ def inspect_text(
     The raw secret is never included in the returned findings. A one-way
     SHA-256 hash digest is provided instead.
     """
+    if not isinstance(text, (str, bytes, bytearray)):
+        raise ValueError(f"text must be a string; got {type(text).__name__}")
     decoded = _normalize_text(text)
     if decoded is None or not decoded.strip():
         return ()
@@ -577,7 +579,7 @@ def redact_mapping(
 ) -> dict[str, Any]:
     """Recursively redact dictionary values, using built-in collection types."""
     if not isinstance(mapping, Mapping):
-        return {}
+        raise ValueError(f"payload must be a mapping; got {type(mapping).__name__}")
 
     cfg = config or SecretSecurityConfig()
     return {k: _redact_value(v, mask, cfg) for k, v in mapping.items()}
@@ -622,7 +624,10 @@ def as_authorize_rule(config: SecretSecurityConfig | None = None):
             )
 
         hits: list[SecretFinding] = []
-        if request.resource:
+        # ToolRequest.resource is str | None, but a hand-built request can
+        # carry anything; the rule keeps skipping a non-string resource rather
+        # than raising from inside an authorization decision.
+        if request.resource and isinstance(request.resource, (str, bytes)):
             hits.extend(inspect_text(request.resource, cfg))
         if request.tool_input:
             hits.extend(inspect_tool_input(request.tool_input, cfg))

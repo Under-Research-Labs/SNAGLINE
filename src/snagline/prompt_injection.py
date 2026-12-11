@@ -21,8 +21,9 @@ tool execution or step ingestion.
 
 from __future__ import annotations
 
+import codecs
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -149,6 +150,54 @@ def inspect_text(
     return findings
 
 
+# A bytes value is decoded and scanned a window at a time, so a large binary
+# parameter is never copied or decoded whole. Windows overlap so a phrase that
+# straddles a boundary is still seen in one piece; both sizes are even, so a
+# UTF-16 code unit is never split between two windows.
+_BYTES_WINDOW = 64 * 1024
+_BYTES_OVERLAP = 4 * 1024
+
+
+def _byte_encodings(view: memoryview) -> tuple[str, ...]:
+    """The encodings a bytes value is read in: UTF-8 always, plus the wide ones it may be.
+
+    UTF-16 text decoded as UTF-8 has a NUL between every two letters, which no
+    pattern matches, so it would be reported clean. A byte-order mark names the
+    encoding; without one, a NUL anywhere in the first window means the value
+    may be UTF-16 in either byte order, and both are scanned.
+    """
+    head = bytes(view[:_BYTES_WINDOW])
+    if head.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return ("utf-8", "utf-32")
+    if head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return ("utf-8", "utf-16")
+    if b"\x00" in head:
+        return ("utf-8", "utf-16-le", "utf-16-be")
+    return ("utf-8",)
+
+
+def _texts_in_bytes(data: bytes | bytearray) -> Iterator[str]:
+    """Yield the text of ``data``, a bounded window at a time, in each encoding it may be in.
+
+    Bytes that will not decode become spaces rather than U+FFFD: a stray byte
+    between two words of an instruction must not hide it from patterns that
+    expect whitespace there. Nothing here raises on malformed input.
+    """
+    view = memoryview(data)
+    encodings = _byte_encodings(view)
+    step = _BYTES_WINDOW - _BYTES_OVERLAP
+    for start in range(0, max(len(view), 1), step):
+        window = bytes(view[start : start + _BYTES_WINDOW])
+        for encoding in encodings:
+            if start and encoding in ("utf-16", "utf-32"):
+                # The mark is only at the start: later windows use its byte order.
+                little = bytes(view[:2]) == codecs.BOM_UTF16_LE
+                encoding += "-le" if little else "-be"
+            yield window.decode(encoding, "replace").replace("\ufffd", " ")
+        if start + _BYTES_WINDOW >= len(view):
+            break
+
+
 def inspect_tool_input(
     tool_input: Mapping[str, Any],
     config: PromptInjectionConfig | None = None,
@@ -165,6 +214,14 @@ def inspect_tool_input(
             return
         if isinstance(obj, str):
             findings.extend(inspect_text(obj, cfg))
+        elif isinstance(obj, (bytes, bytearray)):
+            # A bytes parameter carries the same text: decode it instead of walking past it.
+            seen: set[str] = set()
+            for text in _texts_in_bytes(obj):
+                for finding in inspect_text(text, cfg):
+                    if finding.rule_id not in seen:
+                        seen.add(finding.rule_id)
+                        findings.append(finding)
         elif isinstance(obj, Mapping):
             for k, v in obj.items():
                 _walk(v, str(k))

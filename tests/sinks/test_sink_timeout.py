@@ -20,7 +20,9 @@ from snagline.sinks.webhook import WebhookSink
 def make_sink(request: pytest.FixtureRequest) -> Callable[[float], AlertSink]:
     factories: dict[str, Callable[[float], AlertSink]] = {
         "webhook": lambda timeout: WebhookSink("http://localhost", timeout=timeout),
-        "slack": lambda timeout: SlackSink("http://localhost", timeout=timeout),
+        "slack": lambda timeout: SlackSink(
+            "https://hooks.slack.com/services/T000/B000/secret", timeout=timeout
+        ),
         "pagerduty": lambda timeout: PagerDutySink("test-key", timeout=timeout),
     }
     return factories[request.param]

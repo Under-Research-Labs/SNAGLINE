@@ -405,6 +405,13 @@ def test_scan_text_empty_and_whitespace() -> None:
     assert inspect_payload(True) == ()
 
 
+def test_scan_text_rejects_bytes_payload_issue_1021() -> None:
+    with pytest.raises(ValueError, match="text must be a string; got bytes"):
+        scan_text(b"ssn 123-45-6789")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="text must be a string; got bytearray"):
+        scan_text(bytearray(b"ssn 123-45-6789"))  # type: ignore[arg-type]
+
+
 def test_credit_card_brand_variants() -> None:
     # Mastercard (16 digits starting with 55)
     hits_mc = scan_text("Mastercard: 5500-0000-0000-0004")

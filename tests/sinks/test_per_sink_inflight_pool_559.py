@@ -102,7 +102,7 @@ def test_each_network_sink_gets_its_own_pool() -> None:
     # must not share a pool object, or a dead one would still starve the other.
     webhook = WebhookSink("https://hooks.example/one")
     other = WebhookSink("https://hooks.example/two")
-    slack = SlackSink("https://hooks.example/slack")
+    slack = SlackSink("https://hooks.slack.com/services/T000/B000/slack")
     assert webhook._post_pool is not other._post_pool
     assert webhook._post_pool is not slack._post_pool
 
@@ -122,7 +122,7 @@ def test_a_dead_sink_does_not_starve_a_healthy_one(small_sink_cap) -> None:
         return _Ok()
 
     dead = WebhookSink("https://hooks.example/dead")
-    healthy = SlackSink("https://hooks.example/healthy")
+    healthy = SlackSink("https://hooks.slack.com/services/T000/B000/healthy")
     try:
         with mock.patch.object(base._opener, "open", side_effect=routing_urlopen):
             # Park workers on the dead endpoint until its own pool is full.

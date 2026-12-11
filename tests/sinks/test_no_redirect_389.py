@@ -143,7 +143,7 @@ def test_the_payload_does_not_leak_to_the_redirect_target() -> None:
         ("snagline.sinks.webhook", WebhookSink("https://hooks.example/alerts")),
         (
             "snagline.sinks.slack",
-            SlackSink("https://hooks.slack.example/services/T/B/secret"),
+            SlackSink("https://hooks.slack.com/services/T/B/secret"),
         ),
         ("snagline.sinks.pagerduty", PagerDutySink("routing-key")),
     ],

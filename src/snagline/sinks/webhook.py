@@ -45,6 +45,7 @@ from snagline.risk import (
 from snagline.sinks.base import (
     _MAX_SINK_RESPONSE_BYTES,
     bounded_post,
+    describe_destination,
     describe_failure,
     make_post_pool,
     redacted_destination,
@@ -79,9 +80,11 @@ class WebhookSink:
         # POST can never deliver, and the fail-open path swallows the failure
         # into one log line per alert, forever. Reject it here, once, ahead of
         # timeout and severity validation.
-        if not url.strip():
+        # A None, int or bytes destination is the same mistake and gets the
+        # same error, not an AttributeError from .strip() (issue #1039).
+        if not isinstance(url, str) or not url.strip():
             raise ValueError(
-                f"url must be a non-empty webhook URL; got {url!r}. "
+                f"url must be a non-empty webhook URL; got {describe_destination(url)}. "
                 "An empty destination can never deliver, so every alert fails"
             )
         self._timeout = timeout

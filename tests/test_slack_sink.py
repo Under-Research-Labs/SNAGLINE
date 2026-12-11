@@ -7,6 +7,8 @@ import logging
 import urllib.error
 from unittest import mock
 
+import pytest
+
 from snagline.risk import SEVERITY_CRITICAL, SEVERITY_INFO, FailureRisk
 from snagline.sinks.slack import SlackSink
 
@@ -102,3 +104,31 @@ def test_slack_failure_log_omits_secret_from_exception_traceback(caplog):
         "webhook secret reached the log"
     )
     assert "hooks.slack.com" in caplog.text, "the log must still name the host"
+
+
+# --- a webhook for another service must fail at construction (issue #1041) ---
+# ``SlackSink`` only checked non-emptiness, so a webhook for another service was
+# accepted and then failed inside the fail-open emit, once per alert, forever.
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/hook",
+        "ftp://x/y",
+        "http://hooks.slack.com/services/T000/B000/secret",
+        "https://hooks.slack.example/services/T000/B000/secret",
+        "not-a-url",
+        "https://[::1",
+    ],
+)
+def test_non_slack_webhook_url_rejected(url):
+    with pytest.raises(ValueError, match="hooks.slack.com"):
+        SlackSink(url)
+
+
+def test_rejection_does_not_echo_the_webhook_secret():
+    url = "https://example.com/services/T000/B000/SECRET_TOKEN_DO_NOT_LOG"
+    with pytest.raises(ValueError) as exc:
+        SlackSink(url)
+    assert "SECRET_TOKEN_DO_NOT_LOG" not in str(exc.value)
