@@ -51,11 +51,12 @@ import json
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 
+from snagline._authorization import _MAX_RESOURCE_CHARS
+from snagline._authorization import Decision as Decision
+from snagline._authorization import RuleVerdict as RuleVerdict
 from snagline.events import make_signature
-
-Decision = Literal["allow", "ask", "deny"]
 
 #: Every legal decision, most-permissive first. Ordering is load-bearing:
 #: :func:`_rank` uses it so the strictest verdict wins regardless of rule order.
@@ -251,11 +252,6 @@ _CONTENT_KEYS = frozenset(
     }
 )
 
-#: Cap on a retained structural value. A policy matches on paths and patterns;
-#: nobody writes one against a 4 MB search expression, and this object is built
-#: once per tool call, so an unbounded value is a per-call memory hazard.
-_MAX_RESOURCE_CHARS = 4096
-
 _CONTENT_MARKER = "<content redacted>"
 
 
@@ -326,19 +322,6 @@ def _cap_value(value: Any, depth: int) -> Any:
     return value
 
 
-def _is_truncated(value: Any) -> bool:
-    """Detect oversized or truncated values in a retained request payload."""
-    if isinstance(value, str):
-        return value.endswith("...<truncated>") or len(value) > _MAX_RESOURCE_CHARS
-    if isinstance(value, (bytes, bytearray)):
-        return len(value) > _MAX_RESOURCE_CHARS
-    if isinstance(value, Mapping):
-        return any(_is_truncated(item) for item in value.values())
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return any(_is_truncated(item) for item in value)
-    return False
-
-
 def _prepare_tool_input(data: Mapping[str, Any]) -> dict[str, Any]:
     """Copy ``data`` with the structural caps applied, content retained.
 
@@ -386,15 +369,6 @@ def _first_str(data: Mapping[str, Any], keys: Iterable[str]) -> str | None:
         if isinstance(value, str) and value:
             return value
     return None
-
-
-@dataclass(frozen=True, slots=True)
-class RuleVerdict:
-    """One rule's answer. ``decision=None`` means "I have no opinion"."""
-
-    rule_id: str
-    decision: Decision | None = None
-    reason: str = ""
 
 
 #: A rule is any callable over one request. Returning ``None`` (or a verdict

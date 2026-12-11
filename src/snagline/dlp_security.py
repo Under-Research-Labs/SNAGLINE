@@ -47,6 +47,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from snagline._authorization import RuleRequest, RuleVerdict, _is_truncated
 from snagline.events import make_signature
 
 DlpSeverity = Literal["info", "warning", "critical"]
@@ -671,11 +672,9 @@ def as_authorize_rule(
     actions: frozenset[str] = _EGRESS_ACTIONS,
 ):
     """Build a ``snagline.authorize.Rule`` from data loss prevention findings."""
-    from snagline.authorize import RuleVerdict, ToolRequest, _is_truncated
-
     cfg = config or DlpSecurityConfig()
 
-    def _rule(request: ToolRequest) -> RuleVerdict | None:
+    def _rule(request: RuleRequest) -> RuleVerdict | None:
         if request.action not in actions:
             return None
 

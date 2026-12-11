@@ -260,10 +260,11 @@ def test_custom_rule_extension() -> None:
     assert any(f.severity == "critical" for f in findings)
 
     # Verify custom rule works in redaction
-    redacted = redact_secrets(
-        sample, extra_rules=(("mycorp_token", custom_secret_rule),)
-    )
-    assert redacted == "Connecting with [REDACTED:mycorp_token]."
+    for value in (sample, sample.encode(), bytearray(sample.encode())):
+        redacted = redact_secrets(
+            value, extra_rules=(("mycorp_token", custom_secret_rule),)
+        )
+        assert redacted == "Connecting with [REDACTED:mycorp_token]."
 
 
 # ---------------------------------------------------------------------------
@@ -654,9 +655,11 @@ def test_redact_mapping_accepts_tuple_subclasses() -> None:
         label: str
         data: bytes
 
-    assert redact_mapping({"row": Record("sample", b"data")}) == {
-        "row": ("sample", b"data")
-    }
+    row = redact_mapping(
+        {"row": Record("sample", b"sk-abcdefghijklmnopqrstuvwxyz123456")}
+    )["row"]
+    assert type(row) is tuple
+    assert row == ("sample", b"[REDACTED:openai_api_key]")
 
 
 def test_redact_mapping_uses_builtin_collection_constructors() -> None:
@@ -700,6 +703,12 @@ def test_bytes_values_inspected_and_redacted_issue_1023() -> None:
     assert inspect_text(b"hello world") == ()
     assert scan_matches(b"") == []
 
+    for value in (secret, bytearray(secret)):
+        request = ToolRequest.from_tool_input("WebFetch", {"headers": {"token": value}})
+        verdict = dlp_authorize_rule()(request)
+        assert verdict is not None and verdict.decision == "deny"
+        assert "secret:openai_api_key" in verdict.reason
+
     redacted = redact_mapping(
         {
             "k": secret,
@@ -739,8 +748,12 @@ def test_bytes_values_inspected_and_redacted_issue_1023() -> None:
 
     # inspect_tool_input scans bytes and bytearray leaves
     tool_findings = inspect_tool_input({"cmd": b"echo " + secret})
-    assert len(tool_findings) >= 1
-    assert len(inspect_text(bytearray(secret))) >= 1
-    assert len(scan_matches(bytearray(secret))) >= 1
-    assert "REDACTED" in redact_secrets(secret)
-    assert "REDACTED" in redact_secrets(bytearray(secret))
+    assert tool_findings == inspect_text(secret)
+    for buffer in (secret, bytearray(secret)):
+        assert [finding.rule_id for finding in inspect_text(buffer)] == [
+            "openai_api_key"
+        ]
+        assert [(m.rule_id, m.start, m.end) for m in scan_matches(buffer)] == [
+            ("openai_api_key", 0, len(secret))
+        ]
+        assert redact_secrets(buffer) == "[REDACTED:openai_api_key]"

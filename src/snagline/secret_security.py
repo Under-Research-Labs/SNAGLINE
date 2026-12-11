@@ -57,6 +57,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from snagline._authorization import RuleRequest, RuleVerdict, _is_truncated
 from snagline.events import make_signature
 
 SecretSeverity = Literal["info", "warning", "critical"]
@@ -610,11 +611,9 @@ def as_authorize_rule(config: SecretSecurityConfig | None = None):
 
     Scans both ``request.resource`` and any string values in ``request.tool_input``.
     """
-    from snagline.authorize import RuleVerdict, ToolRequest, _is_truncated
-
     cfg = config or SecretSecurityConfig()
 
-    def _rule(request: ToolRequest) -> RuleVerdict | None:
+    def _rule(request: RuleRequest) -> RuleVerdict | None:
         if _is_truncated(request.resource) or _is_truncated(request.tool_input):
             return RuleVerdict(
                 rule_id="secret_exposure",
