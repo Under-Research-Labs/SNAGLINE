@@ -77,7 +77,7 @@ def evaluate_request(
     # Shell threat inspection
     try:
         from snagline.shell_security import (
-            command_text,
+            _normalize_command,
             inspect_command,
             is_shell_request,
         )
@@ -89,7 +89,7 @@ def evaluate_request(
             cmd_text = res_str
             if not cmd_text:
                 raw_cmd = input_map.get("command") or input_map.get("cmd") or ""
-                cmd_text = command_text(raw_cmd)
+                cmd_text = _normalize_command(raw_cmd)
                 if cmd_text is None:
                     cmd_text = str(raw_cmd)
             if cmd_text:

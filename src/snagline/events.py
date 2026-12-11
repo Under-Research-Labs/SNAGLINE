@@ -87,6 +87,12 @@ class StepEvent:
         None  # host-declared task/intent or high-level purpose (issue #603)
     )
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.step_id, str) or not self.step_id:
+            raise ValueError("step_id must be a non-empty string")
+        if not isinstance(self.episode_id, str) or not self.episode_id:
+            raise ValueError("episode_id must be a non-empty string")
+
 
 @dataclass(frozen=True, slots=True)
 class EpisodeMeta:

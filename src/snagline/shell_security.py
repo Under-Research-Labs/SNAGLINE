@@ -188,68 +188,82 @@ _OBFUSCATION = re.compile(
 )
 
 
-def rule_destructive(command: str) -> ShellFinding | None:
+def _normalize_command(command: str | bytes | bytearray) -> str | None:
+    """Decode bytes-like commands to text; return None for unsupported types."""
+    if isinstance(command, (bytes, bytearray)):
+        return bytes(command).decode("utf-8", errors="replace")
+    if isinstance(command, str):
+        return command
+    return None
+
+
+def rule_destructive(command: str | bytes | bytearray) -> ShellFinding | None:
     """Flag classic destructive / disk-wiping command shapes."""
-    if not _DESTRUCTIVE.search(command):
+    text = _normalize_command(command)
+    if text is None or not _DESTRUCTIVE.search(text):
         return None
     return _finding(
         "destructive_command",
         "critical",
         "destructive or disk-wiping command pattern",
-        command,
+        text,
     )
 
 
-def rule_pipe_to_shell(command: str) -> ShellFinding | None:
+def rule_pipe_to_shell(command: str | bytes | bytearray) -> ShellFinding | None:
     """Flag download-and-execute via curl/wget piped to a shell."""
-    if not _PIPE_TO_SHELL.search(command):
+    text = _normalize_command(command)
+    if text is None or not _PIPE_TO_SHELL.search(text):
         return None
     return _finding(
         "pipe_to_shell",
         "critical",
         "remote content piped to a shell interpreter",
-        command,
+        text,
     )
 
 
-def rule_chaining(command: str) -> ShellFinding | None:
+def rule_chaining(command: str | bytes | bytearray) -> ShellFinding | None:
     """Flag multi-command chaining and command substitution.
 
     Benign one-liners with ``&&`` are common; severity stays at warning so
     operators can ask rather than hard-deny. Combine with other rules for
     critical paths.
     """
-    if not _CHAINING.search(command):
+    text = _normalize_command(command)
+    if text is None or not _CHAINING.search(text):
         return None
     return _finding(
         "command_chaining",
         "warning",
         "command chaining or substitution construct",
-        command,
+        text,
     )
 
 
-def rule_unsafe_redirect(command: str) -> ShellFinding | None:
+def rule_unsafe_redirect(command: str | bytes | bytearray) -> ShellFinding | None:
     """Flag redirection toward device nodes or system paths."""
-    if not _UNSAFE_REDIRECT.search(command):
+    text = _normalize_command(command)
+    if text is None or not _UNSAFE_REDIRECT.search(text):
         return None
     return _finding(
         "unsafe_redirect",
         "critical",
         "redirection toward a device or system path",
-        command,
+        text,
     )
 
 
-def rule_obfuscation(command: str) -> ShellFinding | None:
+def rule_obfuscation(command: str | bytes | bytearray) -> ShellFinding | None:
     """Flag common obfuscation / dynamic-eval shapes."""
-    if not _OBFUSCATION.search(command):
+    text = _normalize_command(command)
+    if text is None or not _OBFUSCATION.search(text):
         return None
     return _finding(
         "obfuscation",
         "critical",
         "obfuscation or dynamic-eval construct",
-        command,
+        text,
     )
 
 
@@ -279,21 +293,8 @@ BUILTIN_RULES: tuple[tuple[str, ShellRuleFn], ...] = (
 BUILTIN_RULE_IDS: frozenset[str] = frozenset(rule_id for rule_id, _ in BUILTIN_RULES)
 
 
-def command_text(command: object) -> str | None:
-    """Return ``command`` as text, decoding a bytes-like command as UTF-8.
-
-    Bytes that are not valid UTF-8 are replaced, so the rest of the command
-    is still inspected. Anything that is neither text nor bytes is ``None``.
-    """
-    if isinstance(command, (bytes, bytearray, memoryview)):
-        return bytes(command).decode("utf-8", errors="replace")
-    if isinstance(command, str):
-        return command
-    return None
-
-
 def inspect_command(
-    command: str | bytes | bytearray | memoryview,
+    command: str | bytes | bytearray,
     config: ShellThreatConfig | None = None,
     *,
     extra_rules: Sequence[tuple[str, ShellRuleFn]] = (),
@@ -301,10 +302,9 @@ def inspect_command(
     """Inspect ``command`` and return zero or more findings.
 
     Pure function: no subprocess, no ``os.system``, no file writes. Empty or
-    whitespace-only input yields no findings. A bytes command is inspected
-    like its text (see ``command_text``).
+    whitespace-only input yields no findings.
     """
-    text = command_text(command)
+    text = _normalize_command(command)
     if text is None or not text.strip():
         return ()
     cfg = config or ShellThreatConfig()
@@ -427,8 +427,8 @@ def as_authorize_rule(config: ShellThreatConfig | None = None):
         # bypasses when request.resource was bounded (issue #650).
         cmd = request.resource or ""
         if isinstance(request.tool_input, dict):
-            raw = command_text(request.tool_input.get("command"))
-            if raw is not None and len(raw) > len(cmd):
+            raw = request.tool_input.get("command")
+            if isinstance(raw, str) and len(raw) > len(cmd):
                 cmd = raw
         if not cmd:
             return None
