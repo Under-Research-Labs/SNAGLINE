@@ -408,6 +408,9 @@ class SidecarMetricsCollector:
         self._events_total = 0
         self._ingest_count = 0
         self._ingest_sum = 0.0
+        # One-shot warning guard for invalid ingest timings (issue #1068):
+        # a broken producer must not be able to flood the log per event.
+        self._warned_invalid_elapsed = False
         # Episode id table: reseeing an id moves it to the end, so when the
         # cap bites we forget the episode quiet for the longest time, which
         # is the right approximation of "active" for a long-lived sidecar.
@@ -459,13 +462,47 @@ class SidecarMetricsCollector:
         except Exception:
             logger.debug("snagline: TTL sweep failed", exc_info=True)
 
-    def record_ingest(self, episode_id: str | None, elapsed_seconds: float) -> None:
-        """Record one accepted event and its ingest wall time."""
+    def _validated_elapsed(self, value: object) -> float | None:
+        """Return ``value`` as a finite non-negative float, else ``None``.
+
+        Issue #1068: the old path coerced with ``float()`` after counting the
+        event, so an unparseable value logged at debug level and still became
+        a zero-latency sample. Booleans are rejected explicitly because
+        ``float(True)`` is a valid 1.0, and NaN/infinity would poison the sum.
+        """
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
         try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(number) or number < 0:
+            return None
+        return number
+
+    def record_ingest(self, episode_id: str | None, elapsed_seconds: float) -> None:
+        """Record one accepted event and its ingest wall time.
+
+        ``elapsed_seconds`` is validated before any counter moves (issue
+        #1068). An invalid sample is dropped whole -- it must not pose as a
+        zero-latency observation -- and only the first one warns, so a broken
+        producer cannot flood the log. This entry point never raises.
+        """
+        try:
+            elapsed = self._validated_elapsed(elapsed_seconds)
             with self._lock:
+                if elapsed is None:
+                    if not self._warned_invalid_elapsed:
+                        self._warned_invalid_elapsed = True
+                        logger.warning(
+                            "snagline: ignoring invalid ingest elapsed_seconds "
+                            "%r; further warnings suppressed",
+                            elapsed_seconds,
+                        )
+                    return
                 self._events_total += 1
                 self._ingest_count += 1
-                self._ingest_sum += max(0.0, float(elapsed_seconds))
+                self._ingest_sum += elapsed
                 if episode_id is not None:
                     key = str(episode_id)
                     now = self._clock()
