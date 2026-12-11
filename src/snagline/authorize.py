@@ -53,9 +53,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from snagline._authorization import _MAX_RESOURCE_CHARS
-from snagline._authorization import Decision as Decision
-from snagline._authorization import RuleVerdict as RuleVerdict
+from snagline._authorization import _MAX_RESOURCE_CHARS, Decision, RuleVerdict
 from snagline.events import make_signature
 
 #: Every legal decision, most-permissive first. Ordering is load-bearing:
