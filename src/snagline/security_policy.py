@@ -126,7 +126,9 @@ def validate_policy_dict(raw: dict[str, Any]) -> SecurityPolicySchema:
                 f"Field {field_name!r} must be a non-empty string; "
                 f"got {type(val).__name__}"
             )
-        if not val:
+        # Whitespace-only counts as empty: compile_policy uses the name as the
+        # policy_id, and a blank one is as hard to find as "None".
+        if not val.strip():
             raise PolicyValidationError(
                 f"Field {field_name!r} must be a non-empty string; got {val!r}"
             )

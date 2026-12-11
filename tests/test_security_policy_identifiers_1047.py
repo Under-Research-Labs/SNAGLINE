@@ -40,10 +40,19 @@ def test_non_string_identifier_is_rejected(
 
 
 @pytest.mark.parametrize("field", FIELDS)
-def test_empty_identifier_is_rejected(field: str) -> None:
+@pytest.mark.parametrize("value", ["", "   ", "\t\n"])
+def test_empty_or_blank_identifier_is_rejected(field: str, value: str) -> None:
     with pytest.raises(PolicyValidationError) as excinfo:
-        validate_policy_dict({field: ""})
-    assert str(excinfo.value) == f"Field {field!r} must be a non-empty string; got ''"
+        validate_policy_dict({field: value})
+    assert str(excinfo.value) == (
+        f"Field {field!r} must be a non-empty string; got {value!r}"
+    )
+
+
+def test_surrounding_whitespace_is_not_stripped_from_a_real_value() -> None:
+    schema = validate_policy_dict({"name": " prod guard ", "version": "1.0 "})
+    assert schema.name == " prod guard "
+    assert schema.version == "1.0 "
 
 
 def test_string_identifiers_are_kept_as_written() -> None:
