@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import re
-from typing import NamedTuple
+from typing import NamedTuple, TypeVar
 
 import pytest
 
@@ -29,6 +29,8 @@ from snagline.secret_security import (
     scan_matches,
     strongest_severity,
 )
+
+_FrozenBytes = TypeVar("_FrozenBytes", bound=frozenset[bytes])
 
 _MOCK_JWT_PAYLOAD = (
     base64.b64encode(b'{"alg":"HS256","typ":"JWT"}').decode().rstrip("=")
@@ -669,8 +671,10 @@ def test_redact_mapping_uses_builtin_collection_constructors() -> None:
             self.tag = tag
 
     class TaggedFrozenSet(frozenset[bytes]):
-        def __new__(cls, tag: str, values: set[bytes]) -> TaggedFrozenSet:
-            return super().__new__(cls, values)
+        def __new__(
+            cls: type[_FrozenBytes], tag: str, values: set[bytes]
+        ) -> _FrozenBytes:
+            return frozenset.__new__(cls, values)
 
     result = redact_mapping(
         {
