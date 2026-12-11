@@ -802,3 +802,19 @@ def test_bytes_leaves_inspected_and_redacted_issue_1022() -> None:
     )
     assert verdict is not None
     assert verdict.decision == "deny"
+
+
+def test_redact_text_rejects_non_string_input() -> None:
+    with pytest.raises(ValueError, match="text must be a string"):
+        redact_text(None)
+    with pytest.raises(ValueError, match="text must be a string"):
+        redact_text(123)
+
+
+def test_redact_text_decodes_bytes_ssn() -> None:
+    redacted = redact_text(b"123-45-6789")
+    assert "123-45-6789" not in redacted
+    assert "[REDACTED:" in redacted
+
+def test_redact_text_empty_string_unchanged() -> None:
+    assert redact_text("") == ""
