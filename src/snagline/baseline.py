@@ -351,10 +351,10 @@ def fit_baseline_from_jsonl(path: str) -> BaselineProfile:
             try:
                 obj = json.loads(line)
                 event = StepEvent(**obj)
-                # add_event is inside the try on purpose: StepEvent has no
-                # __post_init__ validation, so a line with a wrong-typed field
-                # parses fine and only fails here. The arithmetic must be
-                # covered too, not just the parsing (issue #540).
+                # add_event is inside the try on purpose: StepEvent validates
+                # identity fields in __post_init__, while a line with a
+                # wrong-typed numeric field still parses and only fails here.
+                # The arithmetic must be covered too, not just parsing (#540).
                 profile.add_event(event)
             except (json.JSONDecodeError, TypeError, ValueError):
                 # Fail-soft, like replay(): a bad line must not abort the fit.

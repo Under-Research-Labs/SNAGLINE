@@ -266,7 +266,7 @@ def _resolve_read_timeout(explicit: float | None) -> float:
         candidate = Config().server_read_timeout
     try:
         value = float(candidate)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         logger.warning(
             "snagline: invalid server_read_timeout %r; using default %s",
             candidate,
@@ -311,7 +311,7 @@ def _resolve_episode_ttl(explicit: float | None) -> float | None:
         return None
     try:
         value = float(candidate)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         logger.warning(
             "snagline: invalid episode_ttl_seconds %r; TTL disabled",
             candidate,
@@ -400,6 +400,14 @@ class SidecarMetricsCollector:
         # continues to bound memory (issue #173).
         self._episodes: OrderedDict[str, float] = OrderedDict()
         self._max_episodes = max(1, int(max_episodes))
+        if episode_ttl_seconds is not None and (
+            isinstance(episode_ttl_seconds, bool)
+            or not isinstance(episode_ttl_seconds, (int, float))
+        ):
+            raise ValueError(
+                "episode_ttl_seconds must be a finite positive number of seconds, "
+                f"got {episode_ttl_seconds!r}"
+            )
         self._ttl = _resolve_episode_ttl(episode_ttl_seconds)
         self._clock = clock or time.monotonic
 
