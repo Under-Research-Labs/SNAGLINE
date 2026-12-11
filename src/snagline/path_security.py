@@ -62,7 +62,7 @@ import posixpath
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from snagline.events import make_signature
 
@@ -178,6 +178,21 @@ class PathSecurityConfig:
 _WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:")
 
 
+def _path_text(path: Any) -> Any:
+    """Return ``path`` as text, or raise ``ValueError`` when it is not a path.
+
+    ``os.fspath`` raises a bare ``TypeError`` for ``None`` or a number, which a
+    caller guarding with ``except ValueError`` does not catch (issue #1059).
+    bytes, and a path-like object that yields bytes, pass through as they did:
+    issue #1044 owns that contract.
+    """
+    if isinstance(path, str):
+        return path
+    if isinstance(path, (bytes, os.PathLike)):
+        return os.fspath(path)
+    raise ValueError(f"path must be a string; got {type(path).__name__}")
+
+
 def normalize_lexical_path(
     path: str | os.PathLike[str],
     base_dir: str | os.PathLike[str] | None = None,
@@ -189,7 +204,7 @@ def normalize_lexical_path(
     and resolves relative paths against ``base_dir`` if provided.
     """
     _check_base_dir(base_dir)
-    raw = os.fspath(path)
+    raw = _path_text(path)
     if not raw or not raw.strip():
         return ""
 
@@ -537,7 +552,7 @@ def inspect_path(
     Pure function: no filesystem access, no stat calls, no subprocesses.
     Empty or whitespace-only input yields no findings.
     """
-    raw_str = os.fspath(path) if not isinstance(path, str) else path
+    raw_str = _path_text(path)
     if not raw_str or not raw_str.strip():
         return ()
 
