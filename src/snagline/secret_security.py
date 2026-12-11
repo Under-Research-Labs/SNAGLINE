@@ -332,6 +332,11 @@ def inspect_text(
     The raw secret is never included in the returned findings. A one-way
     SHA-256 hash digest is provided instead.
     """
+    # A wrong-typed argument is a caller mistake, not a clean payload: an int
+    # or None used to come back as "no findings" (issue #1046). bytes keep the
+    # behaviour they have today; issue #1023 owns that contract.
+    if not isinstance(text, (str, bytes)):
+        raise ValueError(f"text must be a string; got {type(text).__name__}")
     if not isinstance(text, str) or not text.strip():
         return ()
 
@@ -552,7 +557,10 @@ def as_authorize_rule(config: SecretSecurityConfig | None = None):
             )
 
         hits: list[SecretFinding] = []
-        if request.resource:
+        # ToolRequest.resource is str | None, but a hand-built request can
+        # carry anything; the rule keeps skipping a non-string resource rather
+        # than raising from inside an authorization decision.
+        if request.resource and isinstance(request.resource, (str, bytes)):
             hits.extend(inspect_text(request.resource, cfg))
         if request.tool_input:
             hits.extend(inspect_tool_input(request.tool_input, cfg))
