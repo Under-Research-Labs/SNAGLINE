@@ -435,7 +435,15 @@ def redact_secrets(
     If ``mask`` is ``None``, defaults to ``"[REDACTED:{rule_id}]"``.
     Preserves surrounding text and non-secret structure.
     """
-    if not isinstance(text, str) or not text:
+    # A wrong-typed argument is a caller mistake, not a clean payload: an int,
+    # None or a list used to come back unchanged, which read as a successful
+    # redaction with nothing sensitive inside (issue #1065). bytes keep the
+    # behaviour they have today; issue #1023 owns that contract.
+    if not isinstance(text, (str, bytes)):
+        raise ValueError(f"text must be a string; got {type(text).__name__}")
+    if isinstance(text, bytes):
+        return text  # type: ignore[return-value]
+    if not text:
         return text
 
     cfg = config or SecretSecurityConfig()
