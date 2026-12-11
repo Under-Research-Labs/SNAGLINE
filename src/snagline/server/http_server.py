@@ -462,7 +462,8 @@ class SidecarMetricsCollector:
         except Exception:
             logger.debug("snagline: TTL sweep failed", exc_info=True)
 
-    def _validated_elapsed(self, value: object) -> float | None:
+    @staticmethod
+    def _validated_elapsed(value: object) -> float | None:
         """Return ``value`` as a finite non-negative float, else ``None``.
 
         Issue #1068: the old path coerced with ``float()`` after counting the
@@ -484,35 +485,50 @@ class SidecarMetricsCollector:
         """Record one accepted event and its ingest wall time.
 
         ``elapsed_seconds`` is validated before any counter moves (issue
-        #1068). An invalid sample is dropped whole -- it must not pose as a
-        zero-latency observation -- and only the first one warns, so a broken
-        producer cannot flood the log. This entry point never raises.
+        #1068). A sample that is invalid or would overflow the aggregate sum
+        is dropped whole -- it must not pose as a zero-latency observation --
+        and only the first rejection warns, using only the value type. This
+        entry point never raises.
         """
+        warning: str | None = None
         try:
             elapsed = self._validated_elapsed(elapsed_seconds)
             with self._lock:
                 if elapsed is None:
                     if not self._warned_invalid_elapsed:
                         self._warned_invalid_elapsed = True
-                        logger.warning(
+                        warning = (
                             "snagline: ignoring invalid ingest elapsed_seconds "
-                            "%r; further warnings suppressed",
-                            elapsed_seconds,
+                            f"type={type(elapsed_seconds).__name__}; "
+                            "further warnings suppressed"
                         )
-                    return
-                self._events_total += 1
-                self._ingest_count += 1
-                self._ingest_sum += elapsed
-                if episode_id is not None:
-                    key = str(episode_id)
-                    now = self._clock()
-                    self._episodes.pop(key, None)
-                    self._episodes[key] = now
-                    self._expire_stale_locked()
-                    while len(self._episodes) > self._max_episodes:
-                        self._episodes.popitem(last=False)
                 else:
-                    self._expire_stale_locked()
+                    prospective_sum = self._ingest_sum + elapsed
+                    if not math.isfinite(prospective_sum):
+                        if not self._warned_invalid_elapsed:
+                            self._warned_invalid_elapsed = True
+                            warning = (
+                                "snagline: ignoring ingest elapsed_seconds "
+                                f"type={type(elapsed_seconds).__name__} that "
+                                "would overflow the aggregate sum; further "
+                                "warnings suppressed"
+                            )
+                    else:
+                        self._events_total += 1
+                        self._ingest_count += 1
+                        self._ingest_sum = prospective_sum
+                        if episode_id is not None:
+                            key = str(episode_id)
+                            now = self._clock()
+                            self._episodes.pop(key, None)
+                            self._episodes[key] = now
+                            self._expire_stale_locked()
+                            while len(self._episodes) > self._max_episodes:
+                                self._episodes.popitem(last=False)
+                        else:
+                            self._expire_stale_locked()
+            if warning is not None:
+                logger.warning("%s", warning)
         except Exception:
             logger.debug("snagline: metrics record failed", exc_info=True)
 
