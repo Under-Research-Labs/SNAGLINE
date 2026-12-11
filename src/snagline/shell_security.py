@@ -188,68 +188,82 @@ _OBFUSCATION = re.compile(
 )
 
 
-def rule_destructive(command: str) -> ShellFinding | None:
+def _normalize_command(command: str | bytes | bytearray) -> str | None:
+    """Decode bytes-like commands to text; return None for unsupported types."""
+    if isinstance(command, (bytes, bytearray)):
+        return bytes(command).decode("utf-8", errors="replace")
+    if isinstance(command, str):
+        return command
+    return None
+
+
+def rule_destructive(command: str | bytes | bytearray) -> ShellFinding | None:
     """Flag classic destructive / disk-wiping command shapes."""
-    if not _DESTRUCTIVE.search(command):
+    text = _normalize_command(command)
+    if text is None or not _DESTRUCTIVE.search(text):
         return None
     return _finding(
         "destructive_command",
         "critical",
         "destructive or disk-wiping command pattern",
-        command,
+        text,
     )
 
 
-def rule_pipe_to_shell(command: str) -> ShellFinding | None:
+def rule_pipe_to_shell(command: str | bytes | bytearray) -> ShellFinding | None:
     """Flag download-and-execute via curl/wget piped to a shell."""
-    if not _PIPE_TO_SHELL.search(command):
+    text = _normalize_command(command)
+    if text is None or not _PIPE_TO_SHELL.search(text):
         return None
     return _finding(
         "pipe_to_shell",
         "critical",
         "remote content piped to a shell interpreter",
-        command,
+        text,
     )
 
 
-def rule_chaining(command: str) -> ShellFinding | None:
+def rule_chaining(command: str | bytes | bytearray) -> ShellFinding | None:
     """Flag multi-command chaining and command substitution.
 
     Benign one-liners with ``&&`` are common; severity stays at warning so
     operators can ask rather than hard-deny. Combine with other rules for
     critical paths.
     """
-    if not _CHAINING.search(command):
+    text = _normalize_command(command)
+    if text is None or not _CHAINING.search(text):
         return None
     return _finding(
         "command_chaining",
         "warning",
         "command chaining or substitution construct",
-        command,
+        text,
     )
 
 
-def rule_unsafe_redirect(command: str) -> ShellFinding | None:
+def rule_unsafe_redirect(command: str | bytes | bytearray) -> ShellFinding | None:
     """Flag redirection toward device nodes or system paths."""
-    if not _UNSAFE_REDIRECT.search(command):
+    text = _normalize_command(command)
+    if text is None or not _UNSAFE_REDIRECT.search(text):
         return None
     return _finding(
         "unsafe_redirect",
         "critical",
         "redirection toward a device or system path",
-        command,
+        text,
     )
 
 
-def rule_obfuscation(command: str) -> ShellFinding | None:
+def rule_obfuscation(command: str | bytes | bytearray) -> ShellFinding | None:
     """Flag common obfuscation / dynamic-eval shapes."""
-    if not _OBFUSCATION.search(command):
+    text = _normalize_command(command)
+    if text is None or not _OBFUSCATION.search(text):
         return None
     return _finding(
         "obfuscation",
         "critical",
         "obfuscation or dynamic-eval construct",
-        command,
+        text,
     )
 
 
@@ -280,7 +294,7 @@ BUILTIN_RULE_IDS: frozenset[str] = frozenset(rule_id for rule_id, _ in BUILTIN_R
 
 
 def inspect_command(
-    command: str,
+    command: str | bytes | bytearray,
     config: ShellThreatConfig | None = None,
     *,
     extra_rules: Sequence[tuple[str, ShellRuleFn]] = (),
@@ -290,7 +304,8 @@ def inspect_command(
     Pure function: no subprocess, no ``os.system``, no file writes. Empty or
     whitespace-only input yields no findings.
     """
-    if not isinstance(command, str) or not command.strip():
+    text = _normalize_command(command)
+    if text is None or not text.strip():
         return ()
     cfg = config or ShellThreatConfig()
     active_builtin = _active_rule_ids(cfg)
@@ -304,7 +319,7 @@ def inspect_command(
                 continue
             if rule_id in cfg.disabled_rules:
                 continue
-        hit = fn(command)
+        hit = fn(text)
         if hit is None:
             continue
         override = cfg.severity_overrides.get(hit.rule_id)

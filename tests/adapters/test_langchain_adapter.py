@@ -211,7 +211,11 @@ def test_envelope_boundary_is_framework_specific() -> None:
         ) != stable_signature_text({"id": "record-1", **payload}, preserve_keys=True)
     # A real framework message dump carries structural keys no business
     # payload has, and its generated ids stay volatile.
-    for extra in ({"additional_kwargs": {}}, {"tool_calls": []}):
+    extras: tuple[dict[str, Any], ...] = (
+        {"additional_kwargs": {}},
+        {"tool_calls": []},
+    )
+    for extra in extras:
         assert stable_signature_text(
             {"id": "gen-0", "type": "human", "content": "same", **extra},
             preserve_keys=True,

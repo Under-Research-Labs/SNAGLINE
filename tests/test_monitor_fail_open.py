@@ -155,11 +155,12 @@ def test_ingest_does_not_raise_on_a_nonstring_episode_id(caplog):
     monitor = Monitor(detectors=[RaisingDetector()], sinks=[RecordingSink()])
     bad = StepEvent(
         step_id="s1",
-        episode_id=[],  # type: ignore[arg-type]
+        episode_id="ep-valid",
         timestamp=1.0,
         action_type="tool_call",
         action_signature="deadbeef",
     )
+    object.__setattr__(bad, "episode_id", [])
     with caplog.at_level(logging.ERROR, logger="snagline"):
         monitor.ingest(bad)  # must not raise
     assert monitor.metrics()["events_dropped"] == 1
@@ -174,11 +175,12 @@ def test_ingest_raises_on_a_nonstring_episode_id_under_strict():
     )
     bad = StepEvent(
         step_id="s1",
-        episode_id={},  # type: ignore[arg-type]
+        episode_id="ep-valid",
         timestamp=1.0,
         action_type="tool_call",
         action_signature="deadbeef",
     )
+    object.__setattr__(bad, "episode_id", {})
     with pytest.raises(TypeError):
         monitor.ingest(bad)
 

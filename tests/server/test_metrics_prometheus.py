@@ -379,11 +379,12 @@ def test_events_dropped_family_reaches_the_prometheus_surface():
     # StepEvent is an unvalidated dataclass, so this mirrors an untrusted body.
     bad = StepEvent(
         step_id="0",
-        episode_id=123,  # type: ignore[arg-type]
+        episode_id="ep-valid",
         timestamp=1718300000.0,
         action_type="tool_call",
         action_signature="sig-dropped",
     )
+    object.__setattr__(bad, "episode_id", 123)
     monitor.ingest(bad)
     assert monitor.metrics()["events_dropped"] == 1
 
