@@ -51,10 +51,10 @@ def test_the_error_does_not_echo_the_value() -> None:
 def test_a_string_and_a_path_object_work_as_before() -> None:
     assert normalize_lexical_path("a/../b") == "b"
     assert normalize_lexical_path(pathlib.PurePosixPath("a/../b")) == "b"
-    config = PathSecurityConfig(allowed_roots=("/tmp/ws",))
+    config = PathSecurityConfig(allowed_roots=("/srv/ws",))
     for path in ("/etc/passwd", pathlib.PurePosixPath("/etc/passwd")):
-        assert [f.rule_id for f in inspect_path(path, config)] != []
-    for path in ("/tmp/ws/a.txt", pathlib.PurePosixPath("/tmp/ws/a.txt")):
+        assert "allowed_roots" in [f.rule_id for f in inspect_path(path, config)]
+    for path in ("/srv/ws/a.txt", pathlib.PurePosixPath("/srv/ws/a.txt")):
         assert inspect_path(path, config) == ()
 
 
@@ -62,3 +62,17 @@ def test_a_string_and_a_path_object_work_as_before() -> None:
 def test_an_empty_path_still_has_no_findings(path: str) -> None:
     assert inspect_path(path) == ()
     assert normalize_lexical_path(path) == ""
+
+
+class _BadPathLike:
+    """A path-like object whose ``__fspath__`` returns something that is not a path."""
+
+    def __fspath__(self) -> Any:
+        return 5
+
+
+def test_a_path_like_that_yields_a_non_path_is_rejected_the_same_way() -> None:
+    for function in (inspect_path, normalize_lexical_path):
+        with pytest.raises(ValueError) as excinfo:
+            function(_BadPathLike())
+        assert str(excinfo.value) == "path must be a string; got _BadPathLike"

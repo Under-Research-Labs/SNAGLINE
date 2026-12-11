@@ -189,7 +189,11 @@ def _path_text(path: Any) -> Any:
     if isinstance(path, str):
         return path
     if isinstance(path, (bytes, os.PathLike)):
-        return os.fspath(path)
+        try:
+            return os.fspath(path)
+        except TypeError:
+            # A path-like object whose __fspath__ returns neither str nor bytes.
+            pass
     raise ValueError(f"path must be a string; got {type(path).__name__}")
 
 
