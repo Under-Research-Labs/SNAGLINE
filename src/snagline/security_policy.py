@@ -114,12 +114,26 @@ def validate_policy_dict(raw: dict[str, Any]) -> SecurityPolicySchema:
         if k not in KNOWN_POLICY_FIELDS:
             raise PolicyValidationError(f"Unknown field in security policy: {k!r}")
 
-    # 2. Version validation
-    version = str(raw.get("version", "1.0"))
-    if not version:
-        raise PolicyValidationError("Policy 'version' cannot be empty")
+    # 2. Version and name validation. Neither is coerced with str() (issue
+    # #1047): a templating mistake used to yield a policy named "None" or a
+    # version "1", accepted in silence. An absent key keeps its default.
+    def _validate_identifier(field_name: str, default: str) -> str:
+        if field_name not in raw:
+            return default
+        val = raw[field_name]
+        if not isinstance(val, str):
+            raise PolicyValidationError(
+                f"Field {field_name!r} must be a non-empty string; "
+                f"got {type(val).__name__}"
+            )
+        if not val:
+            raise PolicyValidationError(
+                f"Field {field_name!r} must be a non-empty string; got {val!r}"
+            )
+        return val
 
-    name = str(raw.get("name", "default_security_policy"))
+    version = _validate_identifier("version", "1.0")
+    name = _validate_identifier("name", "default_security_policy")
 
     # 3. Profile & Default decision validation
     profile = raw.get("profile")
