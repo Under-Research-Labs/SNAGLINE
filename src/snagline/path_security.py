@@ -94,6 +94,19 @@ class PathFinding:
     path_signature: str
 
 
+def _check_base_dir(base_dir: object) -> None:
+    """Reject a ``base_dir`` that is not a string or a path-like object.
+
+    A bytes ``base_dir`` made ``normalize_lexical_path`` raise ``TypeError``,
+    and inside ``inspect_path`` the rules that hit it were skipped, so a path
+    was checked against a root that was never normalized and reported clean
+    (issue #1060). It is setup-time configuration and fails where it is given.
+    """
+    if base_dir is None or isinstance(base_dir, (str, os.PathLike)):
+        return
+    raise ValueError(f"base_dir must be a string; got {type(base_dir).__name__}")
+
+
 @dataclass(frozen=True, slots=True)
 class PathSecurityConfig:
     """Configuration for lexical path security inspection.
@@ -132,6 +145,7 @@ class PathSecurityConfig:
     decision: Literal["ask", "deny"] = "deny"
 
     def __post_init__(self) -> None:
+        _check_base_dir(self.base_dir)
         if self.min_severity not in _SEVERITY_RANK:
             raise ValueError(
                 f"invalid min_severity {self.min_severity!r}; "
@@ -166,6 +180,7 @@ def normalize_lexical_path(
     references, collapses redundant separators and ``.`` / ``..`` segments,
     and resolves relative paths against ``base_dir`` if provided.
     """
+    _check_base_dir(base_dir)
     raw = os.fspath(path)
     if not raw or not raw.strip():
         return ""
