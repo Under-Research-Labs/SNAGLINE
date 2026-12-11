@@ -86,7 +86,9 @@ class PagerDutySink:
         # Events API POST can never trigger an incident, and the fail-open path
         # swallows the failure into one log line per alert, forever. Reject it
         # here, once, ahead of timeout and severity validation.
-        if not routing_key.strip():
+        # A None, int or bytes destination is the same mistake and gets the
+        # same error, not an AttributeError from .strip() (issue #1039).
+        if not isinstance(routing_key, str) or not routing_key.strip():
             raise ValueError(
                 f"routing_key must be a non-empty PagerDuty routing key; "
                 f"got {routing_key!r}. "
