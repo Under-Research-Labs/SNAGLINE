@@ -12,9 +12,11 @@ from __future__ import annotations
 import logging
 import sys
 import threading
+from typing import Any
 
 import pytest
 
+from snagline.server import http_server
 from snagline.server.http_server import SidecarMetricsCollector
 
 
@@ -109,29 +111,24 @@ def test_warning_omits_raw_rejected_value(caplog: pytest.LogCaptureFixture) -> N
     assert "type=str" in message
 
 
-def test_warning_is_logged_outside_collector_lock() -> None:
+def test_warning_is_logged_outside_collector_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     collector = SidecarMetricsCollector()
+    lock_states: list[bool] = []
+    original_warning = http_server.logger.warning
 
-    class LockProbeHandler(logging.Handler):
-        def __init__(self) -> None:
-            super().__init__()
-            self.lock_states: list[bool] = []
+    def probe(message: str, *args: object, **kwargs: Any) -> None:
+        acquired = collector._lock.acquire(blocking=False)
+        lock_states.append(acquired)
+        if acquired:
+            collector._lock.release()
+        original_warning(message, *args, **kwargs)
 
-        def emit(self, _record: logging.LogRecord) -> None:
-            acquired = collector._lock.acquire(blocking=False)
-            self.lock_states.append(acquired)
-            if acquired:
-                collector._lock.release()
+    monkeypatch.setattr(http_server.logger, "warning", probe)
+    collector.record_ingest("ep-1", "bad")  # type: ignore[arg-type]
 
-    logger = logging.getLogger("snagline")
-    handler = LockProbeHandler()
-    logger.addHandler(handler)
-    try:
-        collector.record_ingest("ep-1", "bad")  # type: ignore[arg-type]
-    finally:
-        logger.removeHandler(handler)
-
-    assert handler.lock_states == [True]
+    assert lock_states == [True]
 
 
 def test_aggregate_overflow_is_rejected_without_mutation(
