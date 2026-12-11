@@ -556,9 +556,6 @@ def redact_secrets(
     return result
 
 
-_SEQUENCE_CONTAINERS = (list, set, frozenset)
-
-
 def _redact_value(val: Any, mask: str | None, cfg: SecretSecurityConfig) -> Any:
     if isinstance(val, str):
         return redact_secrets(val, mask, cfg)
@@ -566,10 +563,9 @@ def _redact_value(val: Any, mask: str | None, cfg: SecretSecurityConfig) -> Any:
         return _redact_bytes(val, mask, cfg)
     if isinstance(val, Mapping):
         return {k: _redact_value(v, mask, cfg) for k, v in val.items()}
-    if isinstance(val, tuple):
-        return tuple(_redact_value(item, mask, cfg) for item in val)
-    if isinstance(val, _SEQUENCE_CONTAINERS):
-        return type(val)(_redact_value(item, mask, cfg) for item in val)
+    for container in (list, tuple, set, frozenset):
+        if isinstance(val, container):
+            return container(_redact_value(item, mask, cfg) for item in val)
     return val
 
 
@@ -578,7 +574,7 @@ def redact_mapping(
     mask: str | None = None,
     config: SecretSecurityConfig | None = None,
 ) -> dict[str, Any]:
-    """Recursively redact dictionary values, normalizing tuple subclasses to tuples."""
+    """Recursively redact dictionary values, using built-in collection types."""
     if not isinstance(mapping, Mapping):
         return {}
 
@@ -609,26 +605,12 @@ def findings_at_or_above(
 # ---------------------------------------------------------------------------
 
 
-def _is_truncated(val: Any) -> bool:
-    from snagline.authorize import _MAX_RESOURCE_CHARS
-
-    if isinstance(val, str):
-        return val.endswith("...<truncated>") or len(val) > _MAX_RESOURCE_CHARS
-    if isinstance(val, (bytes, bytearray)):
-        return val.endswith(b"...<truncated>") or len(val) > _MAX_RESOURCE_CHARS
-    if isinstance(val, Mapping):
-        return any(_is_truncated(v) for v in val.values())
-    if isinstance(val, (list, tuple, set, frozenset)):
-        return any(_is_truncated(item) for item in val)
-    return False
-
-
 def as_authorize_rule(config: SecretSecurityConfig | None = None):
     """Build a ``snagline.authorize.Rule`` from secret detection findings.
 
     Scans both ``request.resource`` and any string values in ``request.tool_input``.
     """
-    from snagline.authorize import RuleVerdict, ToolRequest
+    from snagline.authorize import RuleVerdict, ToolRequest, _is_truncated
 
     cfg = config or SecretSecurityConfig()
 

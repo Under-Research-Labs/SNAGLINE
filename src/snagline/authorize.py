@@ -266,6 +266,13 @@ _CONTENT_MARKER = "<content redacted>"
 _REDACT_DEPTH = 3
 
 
+def _sequence_type(value: Any) -> Callable[[Iterable[Any]], Any] | None:
+    for container in (list, tuple, set, frozenset):
+        if isinstance(value, container):
+            return container
+    return None
+
+
 def _redact_value(value: Any, depth: int) -> Any:
     """Redact one value for DISPLAY: content keys markered, caps applied.
 
@@ -281,16 +288,11 @@ def _redact_value(value: Any, depth: int) -> Any:
             else _redact_value(item, depth - 1)
             for key, item in value.items()
         }
-    if isinstance(value, (list, tuple)):
+    container = _sequence_type(value)
+    if container is not None:
         if depth <= 0:
             return _CONTENT_MARKER
-        items = [_redact_value(item, depth - 1) for item in value]
-        return tuple(items) if isinstance(value, tuple) else items
-    if isinstance(value, (set, frozenset)):
-        if depth <= 0:
-            return _CONTENT_MARKER
-        items = [_redact_value(item, depth - 1) for item in value]
-        return frozenset(items) if isinstance(value, frozenset) else set(items)
+        return container(_redact_value(item, depth - 1) for item in value)
     if isinstance(value, str) and len(value) > _MAX_RESOURCE_CHARS:
         return value[:_MAX_RESOURCE_CHARS] + "...<truncated>"
     if isinstance(value, (bytes, bytearray)):
@@ -311,24 +313,30 @@ def _cap_value(value: Any, depth: int) -> Any:
         if depth <= 0:
             return _CONTENT_MARKER
         return {key: _cap_value(item, depth - 1) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
+    container = _sequence_type(value)
+    if container is not None:
         if depth <= 0:
             return _CONTENT_MARKER
-        items = [_cap_value(item, depth - 1) for item in value]
-        return tuple(items) if isinstance(value, tuple) else items
-    if isinstance(value, (set, frozenset)):
-        if depth <= 0:
-            return _CONTENT_MARKER
-        items = [_cap_value(item, depth - 1) for item in value]
-        return frozenset(items) if isinstance(value, frozenset) else set(items)
+        return container(_cap_value(item, depth - 1) for item in value)
     if isinstance(value, str) and len(value) > _MAX_RESOURCE_CHARS:
         return value[:_MAX_RESOURCE_CHARS] + "...<truncated>"
     if isinstance(value, (bytes, bytearray)):
-        snapshot = bytes(value[: _MAX_RESOURCE_CHARS + 1])
-        if len(snapshot) > _MAX_RESOURCE_CHARS:
-            return snapshot[:_MAX_RESOURCE_CHARS] + b"...<truncated>"
-        return snapshot
+        # Keep one extra byte so rules can detect truncation by length.
+        return bytes(value[: _MAX_RESOURCE_CHARS + 1])
     return value
+
+
+def _is_truncated(value: Any) -> bool:
+    """Detect oversized or truncated values in a retained request payload."""
+    if isinstance(value, str):
+        return value.endswith("...<truncated>") or len(value) > _MAX_RESOURCE_CHARS
+    if isinstance(value, (bytes, bytearray)):
+        return len(value) > _MAX_RESOURCE_CHARS
+    if isinstance(value, Mapping):
+        return any(_is_truncated(item) for item in value.values())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_is_truncated(item) for item in value)
+    return False
 
 
 def _prepare_tool_input(data: Mapping[str, Any]) -> dict[str, Any]:

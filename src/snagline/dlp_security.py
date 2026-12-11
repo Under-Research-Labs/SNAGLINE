@@ -605,23 +605,13 @@ def strongest_severity(findings: Sequence[DlpFinding]) -> DlpSeverity | None:
 _EGRESS_ACTIONS = frozenset({"network", "egress", "post", "send", "write", "unknown"})
 
 
-def _is_truncated(val: Any) -> bool:
-    if isinstance(val, str):
-        return val.endswith("...<truncated>") or len(val) > 4096
-    if isinstance(val, Mapping):
-        return any(_is_truncated(v) for v in val.values())
-    if isinstance(val, (list, tuple, set, frozenset)):
-        return any(_is_truncated(item) for item in val)
-    return False
-
-
 def as_authorize_rule(
     config: DlpSecurityConfig | None = None,
     *,
     actions: frozenset[str] = _EGRESS_ACTIONS,
 ):
     """Build a ``snagline.authorize.Rule`` from data loss prevention findings."""
-    from snagline.authorize import RuleVerdict, ToolRequest
+    from snagline.authorize import RuleVerdict, ToolRequest, _is_truncated
 
     cfg = config or DlpSecurityConfig()
 

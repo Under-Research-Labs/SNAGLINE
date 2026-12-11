@@ -14,6 +14,7 @@ from snagline.authorize import (
     ToolRequest,
     policy_from_dict,
 )
+from snagline.dlp_security import as_authorize_rule as dlp_authorize_rule
 from snagline.secret_security import (
     SecretFinding,
     SecretMatch,
@@ -632,15 +633,18 @@ def test_byte_tool_input_is_snapshotted_and_capped() -> None:
     assert "sample" not in repr(request)
 
     at_limit = ToolRequest.from_tool_input("Example", {"data": b"A" * 4096})
-    over_limit = ToolRequest.from_tool_input("Example", {"data": b"A" * 4097})
+    over_limit = ToolRequest.from_tool_input("Example", {"data": b"A" * 8192})
     assert at_limit.tool_input["data"] == b"A" * 4096
-    assert over_limit.tool_input["data"] == b"A" * 4096 + b"...<truncated>"
-    assert as_authorize_rule()(at_limit) is None
-    verdict = as_authorize_rule()(over_limit)
-    assert verdict is not None
-    assert (
-        verdict.reason == "resource or payload exceeds maximum length or is truncated"
-    )
+    assert over_limit.tool_input["data"] == b"A" * 4097
+    literal_marker = ToolRequest.from_tool_input("Example", {"data": b"...<truncated>"})
+    for rule in (as_authorize_rule(), dlp_authorize_rule()):
+        assert rule(at_limit) is None
+        assert rule(literal_marker) is None
+        verdict = rule(over_limit)
+        assert verdict is not None
+        assert verdict.reason == (
+            "resource or payload exceeds maximum length or is truncated"
+        )
 
 
 def test_redact_mapping_accepts_tuple_subclasses() -> None:
@@ -653,19 +657,49 @@ def test_redact_mapping_accepts_tuple_subclasses() -> None:
     }
 
 
+def test_redact_mapping_uses_builtin_collection_constructors() -> None:
+    class TaggedList(list[bytes]):
+        def __init__(self, tag: str, values: list[bytes]) -> None:
+            super().__init__(values)
+            self.tag = tag
+
+    class TaggedSet(set[bytes]):
+        def __init__(self, tag: str, values: set[bytes]) -> None:
+            super().__init__(values)
+            self.tag = tag
+
+    class TaggedFrozenSet(frozenset[bytes]):
+        def __new__(cls, tag: str, values: set[bytes]) -> TaggedFrozenSet:
+            return super().__new__(cls, values)
+
+    result = redact_mapping(
+        {
+            "list": TaggedList("sample", [b"value"]),
+            "set": TaggedSet("sample", {b"value"}),
+            "frozen": TaggedFrozenSet("sample", {b"value"}),
+        }
+    )
+    assert type(result["list"]) is list and result["list"] == [b"value"]
+    assert type(result["set"]) is set and result["set"] == {b"value"}
+    assert type(result["frozen"]) is frozenset and result["frozen"] == frozenset(
+        {b"value"}
+    )
+
+
 def test_bytes_values_inspected_and_redacted_issue_1023() -> None:
     """Bytes-like secrets must be decoded, inspected, and redacted (#1023)."""
     secret = b"sk-abcdefghijklmnopqrstuvwxyz123456"
     assert inspect_text(secret) == inspect_text("sk-abcdefghijklmnopqrstuvwxyz123456")
-    assert len(inspect_text(secret)) >= 1
+    assert {finding.rule_id for finding in inspect_text(secret)} == {"openai_api_key"}
     assert len(scan_matches(secret)) >= 1
     assert inspect_text(b"   ") == ()
+    assert inspect_text(b"hello world") == ()
     assert scan_matches(b"") == []
 
     redacted = redact_mapping(
         {
             "k": secret,
-            "nested": [bytearray(secret)],
+            "nested": [bytearray(b"prefix " + secret + b" suffix")],
             "clean": b"hello world",
         }
     )
@@ -673,7 +707,7 @@ def test_bytes_values_inspected_and_redacted_issue_1023() -> None:
     assert b"sk-abcdefghijklmnopqrstuvwxyz123456" not in redacted["k"]
     assert b"REDACTED" in redacted["k"]
     assert isinstance(redacted["nested"][0], bytearray)
-    assert b"sk-abcdefghijklmnopqrstuvwxyz123456" not in redacted["nested"][0]
+    assert redacted["nested"][0] == b"prefix [REDACTED:openai_api_key] suffix"
     assert redacted["clean"] == b"hello world"
 
     # Empty bytes/bytearray return str "" from redact_secrets
