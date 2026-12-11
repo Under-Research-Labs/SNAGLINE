@@ -165,6 +165,9 @@ def inspect_tool_input(
             return
         if isinstance(obj, str):
             findings.extend(inspect_text(obj, cfg))
+        elif isinstance(obj, (bytes, bytearray)):
+            # A bytes parameter carries the same text: decode it instead of walking past it.
+            findings.extend(inspect_text(bytes(obj).decode("utf-8", "replace"), cfg))
         elif isinstance(obj, Mapping):
             for k, v in obj.items():
                 _walk(v, str(k))
