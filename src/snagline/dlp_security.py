@@ -502,8 +502,10 @@ def redact_text(
     mask: str | None = None,
 ) -> str:
     """Replace sensitive spans in string with safe redacted markers."""
-    if not isinstance(text, str) or not text:
-        return text
+    if not isinstance(text, str):
+        raise ValueError(f"text must be a string; got {type(text).__name__}")
+    if not text:
+        return ""
 
     cfg = config or DlpSecurityConfig()
     # For text redaction, only span-based rules apply directly
