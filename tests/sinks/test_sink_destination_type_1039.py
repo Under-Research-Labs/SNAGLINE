@@ -15,7 +15,8 @@ from snagline.sinks.pagerduty import PagerDutySink
 from snagline.sinks.slack import SlackSink
 from snagline.sinks.webhook import WebhookSink
 
-SECRET = "T000/B000/not-a-real-token"
+# Stands in for the private part of a destination; the errors must not echo it.
+MARKER = "private-part-of-the-destination"
 
 # (destination, how the error names it): the type only, never the value.
 WRONG_TYPES: list[tuple[Any, str]] = [
@@ -23,9 +24,9 @@ WRONG_TYPES: list[tuple[Any, str]] = [
     (123, "int"),
     (1.5, "float"),
     (True, "bool"),
-    (f"https://hooks.slack.com/services/{SECRET}".encode(), "bytes"),
-    ([f"https://hooks.slack.com/services/{SECRET}"], "list"),
-    ({"url": SECRET}, "dict"),
+    (f"https://example.com/hook/{MARKER}".encode(), "bytes"),
+    ([f"https://example.com/hook/{MARKER}"], "list"),
+    ({"url": MARKER}, "dict"),
 ]
 
 
@@ -36,7 +37,7 @@ def test_webhook_rejects_non_string_url(destination: Any, shown: str) -> None:
     assert str(excinfo.value).startswith(
         f"url must be a non-empty webhook URL; got {shown}. "
     )
-    assert SECRET not in str(excinfo.value)
+    assert MARKER not in str(excinfo.value)
 
 
 @pytest.mark.parametrize(("destination", "shown"), WRONG_TYPES)
@@ -46,7 +47,7 @@ def test_slack_rejects_non_string_webhook_url(destination: Any, shown: str) -> N
     assert str(excinfo.value).startswith(
         f"webhook_url must be a non-empty Slack webhook URL; got {shown}. "
     )
-    assert SECRET not in str(excinfo.value)
+    assert MARKER not in str(excinfo.value)
 
 
 @pytest.mark.parametrize(("destination", "shown"), WRONG_TYPES)
@@ -56,13 +57,13 @@ def test_pagerduty_rejects_non_string_routing_key(destination: Any, shown: str) 
     assert str(excinfo.value).startswith(
         f"routing_key must be a non-empty PagerDuty routing key; got {shown}. "
     )
-    assert SECRET not in str(excinfo.value)
+    assert MARKER not in str(excinfo.value)
 
 
 def test_string_destinations_still_construct() -> None:
     assert WebhookSink("https://example.com/hook")._url == "https://example.com/hook"
-    assert SlackSink("https://hooks.slack.com/services/T/B/x")._url == (
-        "https://hooks.slack.com/services/T/B/x"
+    assert SlackSink("https://hooks.slack.com/xyz")._url == (
+        "https://hooks.slack.com/xyz"
     )
     assert PagerDutySink("routing-key")._key == "routing-key"
 
