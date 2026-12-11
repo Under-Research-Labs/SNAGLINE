@@ -43,6 +43,7 @@ from snagline.risk import (
 from snagline.sinks.base import (
     _MAX_SINK_RESPONSE_BYTES,
     bounded_post,
+    describe_destination,
     describe_failure,
     make_post_pool,
     redacted_destination,
@@ -82,7 +83,7 @@ class SlackSink:
         if not isinstance(webhook_url, str) or not webhook_url.strip():
             raise ValueError(
                 f"webhook_url must be a non-empty Slack webhook URL; "
-                f"got {webhook_url!r}. "
+                f"got {describe_destination(webhook_url)}. "
                 "An empty destination can never deliver, so every alert fails"
             )
         self._timeout = timeout

@@ -42,6 +42,7 @@ from snagline.risk import (
 from snagline.sinks.base import (
     _MAX_SINK_RESPONSE_BYTES,
     bounded_post,
+    describe_destination,
     describe_failure,
     format_sink_repr,
     make_post_pool,
@@ -91,7 +92,7 @@ class PagerDutySink:
         if not isinstance(routing_key, str) or not routing_key.strip():
             raise ValueError(
                 f"routing_key must be a non-empty PagerDuty routing key; "
-                f"got {routing_key!r}. "
+                f"got {describe_destination(routing_key)}. "
                 "An empty routing key can never trigger an incident, so every "
                 "alert fails"
             )

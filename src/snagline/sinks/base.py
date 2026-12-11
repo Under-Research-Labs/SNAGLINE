@@ -76,6 +76,19 @@ class AlertSink(Protocol):
         ...
 
 
+def describe_destination(destination: object) -> str:
+    """How a rejected webhook URL or routing key is named in a setup error.
+
+    An empty or whitespace-only string is shown as written; there is nothing
+    in it to leak. Anything that is not a string is named by its type only
+    (issue #1039): a destination is a credential, and a bytes URL or a
+    mapping holding one must not be copied into a message that gets logged.
+    """
+    if isinstance(destination, str):
+        return repr(destination)
+    return "None" if destination is None else type(destination).__name__
+
+
 def validate_min_severity(min_severity: str | None) -> None:
     """Validate an optional sink severity threshold."""
     levels = (SEVERITY_INFO, SEVERITY_WARNING, SEVERITY_CRITICAL)

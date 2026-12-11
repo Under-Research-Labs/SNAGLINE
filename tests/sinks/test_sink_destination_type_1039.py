@@ -15,34 +15,48 @@ from snagline.sinks.pagerduty import PagerDutySink
 from snagline.sinks.slack import SlackSink
 from snagline.sinks.webhook import WebhookSink
 
-WRONG_TYPES = [None, 123, 1.5, True, b"https://example.com/hook", ["https://x"], {}]
+SECRET = "T000/B000/not-a-real-token"
+
+# (destination, how the error names it): the type only, never the value.
+WRONG_TYPES: list[tuple[Any, str]] = [
+    (None, "None"),
+    (123, "int"),
+    (1.5, "float"),
+    (True, "bool"),
+    (f"https://hooks.slack.com/services/{SECRET}".encode(), "bytes"),
+    ([f"https://hooks.slack.com/services/{SECRET}"], "list"),
+    ({"url": SECRET}, "dict"),
+]
 
 
-@pytest.mark.parametrize("destination", WRONG_TYPES)
-def test_webhook_rejects_non_string_url(destination: Any) -> None:
+@pytest.mark.parametrize(("destination", "shown"), WRONG_TYPES)
+def test_webhook_rejects_non_string_url(destination: Any, shown: str) -> None:
     with pytest.raises(ValueError) as excinfo:
         WebhookSink(destination)
     assert str(excinfo.value).startswith(
-        f"url must be a non-empty webhook URL; got {destination!r}"
+        f"url must be a non-empty webhook URL; got {shown}. "
     )
+    assert SECRET not in str(excinfo.value)
 
 
-@pytest.mark.parametrize("destination", WRONG_TYPES)
-def test_slack_rejects_non_string_webhook_url(destination: Any) -> None:
+@pytest.mark.parametrize(("destination", "shown"), WRONG_TYPES)
+def test_slack_rejects_non_string_webhook_url(destination: Any, shown: str) -> None:
     with pytest.raises(ValueError) as excinfo:
         SlackSink(destination)
     assert str(excinfo.value).startswith(
-        f"webhook_url must be a non-empty Slack webhook URL; got {destination!r}"
+        f"webhook_url must be a non-empty Slack webhook URL; got {shown}. "
     )
+    assert SECRET not in str(excinfo.value)
 
 
-@pytest.mark.parametrize("destination", WRONG_TYPES)
-def test_pagerduty_rejects_non_string_routing_key(destination: Any) -> None:
+@pytest.mark.parametrize(("destination", "shown"), WRONG_TYPES)
+def test_pagerduty_rejects_non_string_routing_key(destination: Any, shown: str) -> None:
     with pytest.raises(ValueError) as excinfo:
         PagerDutySink(destination)
     assert str(excinfo.value).startswith(
-        f"routing_key must be a non-empty PagerDuty routing key; got {destination!r}"
+        f"routing_key must be a non-empty PagerDuty routing key; got {shown}. "
     )
+    assert SECRET not in str(excinfo.value)
 
 
 def test_string_destinations_still_construct() -> None:
@@ -54,6 +68,6 @@ def test_string_destinations_still_construct() -> None:
 
 
 @pytest.mark.parametrize("sink", [WebhookSink, SlackSink, PagerDutySink])
-def test_empty_destination_is_still_rejected(sink: Any) -> None:
-    with pytest.raises(ValueError, match="must be a non-empty"):
+def test_empty_destination_is_still_rejected_and_shown(sink: Any) -> None:
+    with pytest.raises(ValueError, match=r"must be a non-empty .*; got '   '\. "):
         sink("   ")
