@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from snagline.authorize import Policy, ToolRequest, policy_from_dict
+from snagline.security_evaluation import evaluate_request
 from snagline.shell_security import (
     BUILTIN_RULE_IDS,
     ShellFinding,
@@ -506,3 +507,28 @@ def test_inspect_command_and_rules_accept_bytes_issue_1027() -> None:
     assert inspect_command(b"   \t\n") == ()
     assert inspect_command(b"ls -la") == ()
     assert inspect_command(None) == ()  # type: ignore[arg-type]
+
+
+def test_bytes_commands_in_authorize_and_evaluate_request() -> None:
+    """Verify bytes commands are caught by as_authorize_rule and evaluate_request."""
+    rule = as_authorize_rule()
+    req = ToolRequest.from_tool_input("Bash", {"command": b"rm -rf /"})
+    verdict = rule(req)
+    assert verdict is not None
+    assert verdict.decision == "deny"
+    assert "destructive_command" in verdict.reason
+
+    policy = Policy(rules=(rule,), default_decision="allow")
+    eval_from_input = evaluate_request(
+        "Bash", tool_input={"command": b"rm -rf /"}, policy=policy
+    )
+    assert eval_from_input["decision"] == "deny"
+    assert any(
+        f["rule_id"] == "destructive_command" for f in eval_from_input["findings"]
+    )
+
+    eval_from_resource = evaluate_request("Bash", resource=b"rm -rf /", policy=policy)
+    assert eval_from_resource["decision"] == "deny"
+    assert any(
+        f["rule_id"] == "destructive_command" for f in eval_from_resource["findings"]
+    )

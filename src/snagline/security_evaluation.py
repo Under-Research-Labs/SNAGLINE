@@ -36,10 +36,119 @@ from snagline.security_policy import compile_policy, load_security_policy
 from snagline.security_scoring import SecurityScoringEngine
 
 
+def _decode_resource(resource: str | bytes | bytearray | None) -> str | None:
+    """Decode a bytes-like resource as UTF-8 with replacement, or stringify it."""
+    if isinstance(resource, (bytes, bytearray)):
+        return bytes(resource).decode("utf-8", errors="replace")
+    if resource is not None:
+        return str(resource)
+    return None
+
+
+def _extract_shell_command(
+    resource: str | bytes | bytearray | None,
+    res_str: str | None,
+    input_map: Mapping[str, Any],
+) -> str | bytes | bytearray | None:
+    """Extract the raw command value from resource or tool_input for inspection."""
+    if isinstance(resource, (bytes, bytearray)):
+        return resource
+    if res_str:
+        return res_str
+    raw_cmd = input_map.get("command")
+    if raw_cmd is None:
+        raw_cmd = input_map.get("cmd")
+    if isinstance(raw_cmd, (str, bytes, bytearray)):
+        return raw_cmd
+    return str(raw_cmd) if raw_cmd is not None else None
+
+
+def _resolve_policy(
+    policy: Policy | None,
+    policy_path: str | Path | None,
+) -> Policy:
+    """Resolve the active authorization policy from explicit policy or path."""
+    if policy is not None:
+        return policy
+    if policy_path is not None:
+        schema = load_security_policy(Path(policy_path))
+        return compile_policy(schema)
+    return Policy(default_decision="allow")
+
+
+def _collect_shell_findings(
+    tool_name: str,
+    action: str,
+    resource: str | bytes | bytearray | None,
+    res_str: str | None,
+    input_map: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Run shell security inspection when the request targets a shell tool."""
+    try:
+        from snagline.shell_security import inspect_command, is_shell_request
+    except ImportError:
+        return []
+
+    # An uninformative action label must not suppress shell inspection
+    # (issue #734): the CLI's `eval` defaults --action to "unknown", so a
+    # tool name or a "command" key still marks the request as shell work.
+    if not is_shell_request(tool_name, action, input_map):
+        return []
+    cmd_value = _extract_shell_command(resource, res_str, input_map)
+    if not cmd_value:
+        return []
+    return [
+        {
+            "rule_id": sf.rule_id,
+            "severity": sf.severity,
+            "reason": sf.reason,
+            "command_signature": sf.command_signature,
+        }
+        for sf in inspect_command(cmd_value)
+    ]
+
+
+def _collect_secret_findings(
+    res_str: str | None,
+    input_map: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Scan resource and tool_input for exposed secrets, deduplicated by rule."""
+    try:
+        from snagline.secret_security import SecretFinding
+        from snagline.secret_security import inspect_text as inspect_secret
+        from snagline.secret_security import (
+            inspect_tool_input as inspect_secrets_in_input,
+        )
+    except ImportError:
+        return []
+
+    secret_hits: list[SecretFinding] = []
+    if res_str:
+        secret_hits.extend(inspect_secret(res_str))
+    if input_map:
+        secret_hits.extend(inspect_secrets_in_input(input_map))
+
+    seen_secrets: set[tuple[str, str]] = set()
+    findings: list[dict[str, Any]] = []
+    for match in secret_hits:
+        key = (match.rule_id, match.secret_signature)
+        if key in seen_secrets:
+            continue
+        seen_secrets.add(key)
+        findings.append(
+            {
+                "rule_id": match.rule_id,
+                "severity": match.severity,
+                "reason": f"Secret pattern matched: {match.rule_id}",
+            }
+        )
+    return findings
+
+
 def evaluate_request(
     tool_name: str,
     action: str = "unknown",
-    resource: str | None = None,
+    resource: str | bytes | bytearray | None = None,
     tool_input: Mapping[str, Any] | None = None,
     agent_id: str | None = None,
     policy: Policy | None = None,
@@ -51,86 +160,18 @@ def evaluate_request(
         raise ValueError("tool_name is required for security evaluation")
 
     input_map = dict(tool_input or {})
-    res_str = str(resource) if resource is not None else None
+    res_str = _decode_resource(resource)
+    active_policy = _resolve_policy(policy, policy_path)
 
-    # 1. Resolve Policy
-    active_policy: Policy
-    if policy is not None:
-        active_policy = policy
-    elif policy_path is not None:
-        schema = load_security_policy(Path(policy_path))
-        active_policy = compile_policy(schema)
-    else:
-        active_policy = Policy(default_decision="allow")
-
-    # 2. Run Inspector Findings
     findings: list[dict[str, Any]] = []
-
-    # Prompt injection inspection
     if res_str:
-        for f in inspect_injection(res_str):
-            findings.append(f.to_dict())
+        findings.extend(f.to_dict() for f in inspect_injection(res_str))
     if input_map:
-        for f in inspect_input_injection(input_map):
-            findings.append(f.to_dict())
-
-    # Shell threat inspection
-    try:
-        from snagline.shell_security import inspect_command, is_shell_request
-
-        # An uninformative action label must not suppress shell inspection
-        # (issue #734): the CLI's `eval` defaults --action to "unknown", so a
-        # tool name or a "command" key still marks the request as shell work.
-        if is_shell_request(tool_name, action, input_map):
-            cmd_text = res_str
-            if not cmd_text:
-                cmd_text = str(input_map.get("command") or input_map.get("cmd") or "")
-            if cmd_text:
-                for sf in inspect_command(cmd_text):
-                    findings.append(
-                        {
-                            "rule_id": sf.rule_id,
-                            "severity": sf.severity,
-                            "reason": sf.reason,
-                            "command_signature": sf.command_signature,
-                        }
-                    )
-    except ImportError:
-        pass
-
-    # Secret exposure inspection
-    try:
-        from snagline.secret_security import SecretFinding
-        from snagline.secret_security import inspect_text as inspect_secret
-        from snagline.secret_security import (
-            inspect_tool_input as inspect_secrets_in_input,
-        )
-
-        # Same coverage as the prompt-injection pass above: scan every value in
-        # tool_input, not just the extracted resource, so a secret pasted into a
-        # non-resource argument (e.g. ``content``) is still caught.
-        secret_hits: list[SecretFinding] = []
-        if res_str:
-            secret_hits.extend(inspect_secret(res_str))
-        if input_map:
-            secret_hits.extend(inspect_secrets_in_input(input_map))
-        # Deduplicate by (rule_id, signature): the resource is usually also a
-        # value in tool_input, and the same secret must not be scored twice.
-        seen_secrets: set[tuple[str, str]] = set()
-        for match in secret_hits:
-            key = (match.rule_id, match.secret_signature)
-            if key in seen_secrets:
-                continue
-            seen_secrets.add(key)
-            findings.append(
-                {
-                    "rule_id": match.rule_id,
-                    "severity": match.severity,
-                    "reason": f"Secret pattern matched: {match.rule_id}",
-                }
-            )
-    except ImportError:
-        pass
+        findings.extend(f.to_dict() for f in inspect_input_injection(input_map))
+    findings.extend(
+        _collect_shell_findings(tool_name, action, resource, res_str, input_map)
+    )
+    findings.extend(_collect_secret_findings(res_str, input_map))
 
     # 3. Authorization Verdict
     request = ToolRequest(

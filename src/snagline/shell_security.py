@@ -425,11 +425,13 @@ def as_authorize_rule(config: ShellThreatConfig | None = None):
             )
         # Prefer full command from tool_input if available to avoid truncation
         # bypasses when request.resource was bounded (issue #650).
-        cmd = request.resource or ""
-        if isinstance(request.tool_input, dict):
+        cmd: str | bytes | bytearray = request.resource or ""
+        if isinstance(request.tool_input, Mapping):
             raw = request.tool_input.get("command")
-            if isinstance(raw, str) and len(raw) > len(cmd):
-                cmd = raw
+            if isinstance(raw, (str, bytes, bytearray)):
+                normalized = _normalize_command(raw)
+                if normalized is not None and len(normalized) > len(cmd):
+                    cmd = raw
         if not cmd:
             return None
         hits = findings_at_or_above(
