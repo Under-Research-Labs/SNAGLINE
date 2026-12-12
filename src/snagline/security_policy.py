@@ -167,6 +167,11 @@ def validate_policy_dict(raw: dict[str, Any]) -> SecurityPolicySchema:
     denied_tools = _validate_str_list("denied_tools")
     ask_tools = _validate_str_list("ask_tools")
     allowed_roots = _validate_str_list("allowed_roots")
+    for item in allowed_roots:
+        if not item.strip():
+            raise PolicyValidationError(
+                "Field 'allowed_roots' must not contain an empty entry"
+            )
 
     # 5. Conflict checks
     allow_set = set(allowed_tools)
