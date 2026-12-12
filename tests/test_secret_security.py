@@ -519,7 +519,9 @@ def test_edge_cases_and_coverage_branches() -> None:
         inspect_text(None)  # type: ignore[arg-type]
     assert inspect_tool_input("not_a_dict") == ()  # type: ignore[arg-type]
     assert redact_secrets("") == ""
-    assert redact_secrets(None) is None  # type: ignore[arg-type]
+    # None is a wrong-typed argument, not an empty payload (issue #1065).
+    with pytest.raises(ValueError, match="text must be a string; got NoneType"):
+        redact_secrets(None)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="payload must be a mapping; got str"):
         redact_mapping("not_a_dict")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="payload must be a mapping; got NoneType"):

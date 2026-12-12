@@ -541,6 +541,12 @@ def redact_secrets(
     If ``mask`` is ``None``, defaults to ``"[REDACTED:{rule_id}]"``.
     Preserves surrounding text and non-secret structure.
     """
+    # A wrong-typed argument is a caller mistake, not a clean payload: an int,
+    # None or a list used to come back unchanged, which read as a successful
+    # redaction with nothing sensitive inside (issue #1065). bytes are inspected
+    # through _normalize_text, as #1023 settled.
+    if not isinstance(text, (str, bytes, bytearray)):
+        raise ValueError(f"text must be a string; got {type(text).__name__}")
     decoded = _normalize_text(text)
     if decoded is None:
         return text  # type: ignore[return-value]
