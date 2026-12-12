@@ -49,6 +49,10 @@ class StepEvent:
     host sets deliberately: adapters only forward it and never derive it,
     because guessing wrong either hides duplicate charges or flags harmless
     reads. Detectors may read this boolean (it is a flag, not content).
+
+    Instances are hashable by their immutable fields. ``metadata`` is mutable
+    and therefore excluded from the hash, though it still takes part in
+    equality (issue #1064).
     """
 
     step_id: str
@@ -79,8 +83,13 @@ class StepEvent:
     error_type: str | None = None
     tokens_in: int | None = None
     tokens_out: int | None = None
+    # Mutable and never read by detectors, so it is excluded from the hash:
+    # hashing the dict made every instance unhashable (issue #1064), and a
+    # metadata mutation would otherwise invalidate any set the event sits in.
+    # Equality still compares metadata, so two events that differ only there
+    # are unequal -- they just share a hash.
     metadata: dict = field(
-        default_factory=dict
+        default_factory=dict, hash=False
     )  # adapter-specific; detectors never read this
     side_effect: bool = False  # host-declared non-idempotent action (issue #88)
     intent: str | None = (
