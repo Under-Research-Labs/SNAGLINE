@@ -49,7 +49,13 @@ _SENSITIVE_KEY_PARTS: tuple[str, ...] = (
     "key",
     "auth",
     "credential",
+    "cookie",
 )
+
+_NAME = r"(?:token|secret|passw(?:or)?d|api[_-]?key|credential)"
+_QUOTE_OR_END = r"[\"']?"
+#: A value after ``=``/``:``: double-quoted, single-quoted, or one bare word.
+_VALUE = r"(?:\"([^\"]+)\"|'([^']+)'|([^\s\"';&|,]+))"
 
 #: Credential shapes the audit log masks on top of the built-in secret
 #: patterns of :mod:`snagline.secret_security`. These have no prefix of their
@@ -61,8 +67,9 @@ _AUDIT_CREDENTIAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "authorization_header",
         re.compile(
-            r"(?i)\b(?:proxy-)?authorization\s*[:=]\s*[\"']?"
-            r"(?:(?:bearer|basic|token)\s+([^\s\"',;]+)|([^\s\"',;]{8,}))"
+            r"(?i)\b(?:proxy-)?authorization" + _QUOTE_OR_END + r"\s*[:=]\s*[\"']?"
+            r"(?:(?:bearer|basic|token|digest|negotiate|ntlm)\s+([^\s\"',;]+)"
+            r"|([^\s\"',;]{8,}))"
         ),
     ),
     (
@@ -72,21 +79,80 @@ _AUDIT_CREDENTIAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "api_key_header",
         re.compile(
-            r"(?i)\bx-(?:api-key|auth-token|access-token)\s*:\s*[\"']?([^\s\"',;]+)"
+            r"(?i)\b(?:x-[a-z0-9-]*(?:key|token|secret|auth)[a-z0-9-]*|api-?key)"
+            + _QUOTE_OR_END
+            + r"\s*:\s*[\"']?([^\s\"',;]+)"
         ),
+    ),
+    (
+        "cookie",
+        re.compile(
+            r"(?i)\b(?:set-)?cookie" + _QUOTE_OR_END + r"\s*[:=]\s*[\"']?"
+            r"([^\"'\r\n]+)"
+        ),
+    ),
+    (
+        "cookie_flag",
+        re.compile(r"(?:^|\s)(?:-b|--cookie)(?:\s+|=)[\"']?([^\s\"']*=[^\s\"']*)"),
     ),
     (
         "cli_user_password",
-        re.compile(r"(?:^|\s)(?:-u|--user)[\s=][\"']?[^\s:\"']+:([^\s\"']+)"),
-    ),
-    (
-        "credential_variable",
         re.compile(
-            r"(?i)\b[a-z0-9_]*(?:token|secret|passw(?:or)?d|api_?key|credential)"
-            r"[a-z0-9_]*\s*=\s*(?:\"([^\"]+)\"|'([^']+)'|(?!\d+\b)([^\s\"';&|]+))"
+            r"(?:^|\s)(?:--proxy-user|--user|-U|-u)(?:\s*=\s*|\s+)?"
+            r"(?:\"[^\":]*:([^\"]*)\"|'[^':]*:([^']*)'|[^\s:\"']+:([^\s\"']+))"
         ),
     ),
+    (
+        "url_userinfo",
+        re.compile(r"\b[a-z][a-z0-9+.-]*://[^:\s/@\"']+:([^@\s/\"']+)@"),
+    ),
 )
+
+#: ``NAME=value``, ``"name": "value"`` and ``--name value`` forms.
+_ASSIGNMENT = re.compile(
+    r"(?i)(?<![A-Za-z0-9])(?P<name>[a-z0-9_]*"
+    + _NAME
+    + r"[a-z0-9_]*)"
+    + _QUOTE_OR_END
+    + r"\s*=\s*"
+    + _VALUE
+)
+_JSON_PAIR = re.compile(
+    r"(?i)[\"'](?P<name>[a-z0-9_.-]*" + _NAME + r"[a-z0-9_.-]*)[\"']\s*:\s*" + _VALUE
+)
+_FLAG = re.compile(
+    r"(?i)(?:^|\s)--(?P<name>[a-z0-9_-]*" + _NAME + r"[a-z0-9_-]*)"
+    r"(?:\s*=\s*|\s+)(?!-)" + _VALUE
+)
+
+
+def _is_count_name(name: str) -> bool:
+    """``max_tokens``-style names hold a number of tokens, not a credential."""
+    return bool(re.search(r"(?i)tokens\b", name))
+
+
+def _named_credential_rule(text: str) -> list[SecretMatch]:
+    """Mask the value of a variable, JSON field or flag named like a credential."""
+    hits: list[SecretMatch] = []
+    for pattern in (_ASSIGNMENT, _JSON_PAIR, _FLAG):
+        for match in pattern.finditer(text):
+            group = next((i for i in (2, 3, 4) if match.group(i)), None)
+            if group is None:
+                continue
+            value = match.group(group)
+            if _is_count_name(match.group("name")) and value.isdigit():
+                continue
+            hits.append(
+                SecretMatch(
+                    rule_id="credential_variable",
+                    severity="critical",
+                    start=match.start(group),
+                    end=match.end(group),
+                    raw_secret=value,
+                    match_type="Credential in audit metadata",
+                )
+            )
+    return hits
 
 
 def _pattern_rule(rule_id: str, pattern: re.Pattern[str]) -> SecretRuleFn:
@@ -115,15 +181,30 @@ def _pattern_rule(rule_id: str, pattern: re.Pattern[str]) -> SecretRuleFn:
     return rule
 
 
-_AUDIT_RULES: tuple[tuple[str, SecretRuleFn], ...] = tuple(
-    (rule_id, _pattern_rule(rule_id, pattern))
-    for rule_id, pattern in _AUDIT_CREDENTIAL_PATTERNS
+_AUDIT_RULES: tuple[tuple[str, SecretRuleFn], ...] = (
+    *(
+        (rule_id, _pattern_rule(rule_id, pattern))
+        for rule_id, pattern in _AUDIT_CREDENTIAL_PATTERNS
+    ),
+    ("credential_variable", _named_credential_rule),
 )
 
 
 def _is_sensitive_key(key: Any) -> bool:
     key_lower = str(key).lower()
     return any(part in key_lower for part in _SENSITIVE_KEY_PARTS)
+
+
+def _sanitize_mapping(
+    mapping: dict[Any, Any], *, drop: frozenset[str] = frozenset()
+) -> dict[Any, Any]:
+    """Mask a mapping: sensitive keys wholesale, every other value by content."""
+    sanitized: dict[Any, Any] = {}
+    for k, v in mapping.items():
+        if k in drop:
+            continue
+        sanitized[k] = "[REDACTED]" if _is_sensitive_key(k) else _redact_value(v)
+    return sanitized
 
 
 def _redact_value(value: Any) -> Any:
@@ -137,7 +218,7 @@ def _redact_value(value: Any) -> Any:
     if isinstance(value, str):
         return redact_secrets(value, extra_rules=_AUDIT_RULES)
     if isinstance(value, dict):
-        return SecurityAuditLog._sanitize_meta(value)
+        return _sanitize_mapping(value)
     if isinstance(value, list):
         return [_redact_value(item) for item in value]
     if isinstance(value, tuple):
@@ -515,13 +596,7 @@ class SecurityAuditLog:
         request's ``resource``, which for shell, HTTP and database tools is
         exactly where secrets travel (#778).
         """
-        sanitized: dict[str, Any] = {}
-        for k, v in meta.items():
-            if _is_sensitive_key(k):
-                sanitized[k] = "[REDACTED]"
-            else:
-                sanitized[k] = _redact_value(v)
-        return sanitized
+        return _sanitize_mapping(meta)
 
     @staticmethod
     def _sanitize_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -530,9 +605,7 @@ class SecurityAuditLog:
         The ``raw`` field is dropped, and the other values are scanned like
         request metadata, since a rule's reason may quote the request.
         """
-        return [
-            {k: _redact_value(v) for k, v in f.items() if k != "raw"} for f in findings
-        ]
+        return [_sanitize_mapping(f, drop=frozenset({"raw"})) for f in findings]
 
     def verify(self) -> tuple[bool, str | None]:
         """Verify the integrity of the hash chain, and of the witness when there is one.

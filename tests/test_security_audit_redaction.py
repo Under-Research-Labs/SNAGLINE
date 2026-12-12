@@ -173,3 +173,59 @@ def test_no_persisted_line_contains_any_input_secret(tmp_path: Path) -> None:
 
     text = _ledger_text(path)
     assert [s for s in secrets if s in text] == []
+
+
+OPAQUE_PASSWORD = "Zq8Wn4Lx" + "7Rv2"
+
+
+@pytest.mark.parametrize(
+    "resource",
+    [
+        f"curl -uadmin:{OPAQUE_PASSWORD} https://host",
+        f"curl --proxy-user admin:{OPAQUE_PASSWORD} https://host",
+        f'curl -u "admin:{OPAQUE_PASSWORD} with space" https://host',
+        f"curl -u 'admin:{OPAQUE_PASSWORD} with space' https://host",
+        f'{{"Authorization": "Basic {OPAQUE_PASSWORD}"}}',
+        f'{{"Authorization": "Bearer {OPAQUE_PASSWORD}"}}',
+        f"curl -H 'Cookie: session={OPAQUE_PASSWORD}; theme=dark' https://host",
+        f"curl -b session={OPAQUE_PASSWORD} https://host",
+        f"curl --cookie 'session={OPAQUE_PASSWORD}' https://host",
+        f"amqp://user:{OPAQUE_PASSWORD}@broker/vhost",
+        f"run --api-key={OPAQUE_PASSWORD}",
+        f"run --api-key {OPAQUE_PASSWORD} --verbose",
+        f"export PASSWORD={OPAQUE_PASSWORD}",
+        "export PASSWORD=12345678",
+        f'{{"password": "{OPAQUE_PASSWORD}"}}',
+        f"x-api-key: {OPAQUE_PASSWORD}",
+        f'{{"X-Api-Key": "{OPAQUE_PASSWORD}"}}',
+    ],
+)
+def test_more_credential_shapes_are_masked(resource: str) -> None:
+    record = SecurityAuditLog().append(
+        "ask", "bash", request_meta={"resource": resource}
+    )
+
+    stored = record.request_meta["resource"]
+    assert OPAQUE_PASSWORD not in stored
+    assert "12345678" not in stored
+    assert "[REDACTED:" in stored
+
+
+def test_token_counts_are_not_masked() -> None:
+    meta = {"resource": "run --max_tokens=1000 --max-tokens 200 num_tokens=5"}
+
+    record = SecurityAuditLog().append("allow", "bash", request_meta=meta)
+
+    assert record.request_meta == meta
+
+
+def test_sensitive_top_level_finding_fields_are_masked() -> None:
+    findings: list[dict[str, Any]] = [
+        {"rule_id": "custom", "token": OPAQUE_PASSWORD, "cookie": OPAQUE_PASSWORD}
+    ]
+
+    record = SecurityAuditLog().append("deny", "bash", rule_findings=findings)
+
+    assert record.rule_findings == [
+        {"rule_id": "custom", "token": "[REDACTED]", "cookie": "[REDACTED]"}
+    ]
