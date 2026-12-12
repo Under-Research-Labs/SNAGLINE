@@ -124,9 +124,21 @@ def _coerce_number(value: object, label: str) -> float:
         # OverflowError is caught with them: 10**400 is a number this parser
         # cannot represent, and letting it escape would break the ValueError
         # contract that every rejected value goes through.
-        return float(value)  # type: ignore[arg-type]
+        number = float(value)  # type: ignore[arg-type]
     except (OverflowError, TypeError, ValueError):
         raise ValueError(f"{label} must be a number, got {value!r}") from None
+    if math.isinf(number) and not isinstance(value, float):
+        # float(Decimal("1e400")) returns inf instead of raising, so an exact
+        # numeric literal beyond the float range would otherwise reach the range
+        # checks as a plain infinity. Fraction() still represents it, which is
+        # what separates an oversized literal from a caller passing inf on purpose.
+        try:
+            Fraction(value)  # type: ignore[arg-type]
+        except (OverflowError, TypeError, ValueError):
+            pass
+        else:
+            raise ValueError(f"{label} must be a number, got {value!r}")
+    return number
 
 
 def _exact_number(value: object, label: str) -> Fraction:
