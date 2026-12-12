@@ -229,3 +229,31 @@ def test_sensitive_top_level_finding_fields_are_masked() -> None:
     assert record.rule_findings == [
         {"rule_id": "custom", "token": "[REDACTED]", "cookie": "[REDACTED]"}
     ]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "key",
+        "api_key",
+        "apiKey",
+        "API-KEY",
+        "x-api-key",
+        "apikey",
+        "private_key",
+        "ssh_key",
+    ],
+)
+def test_keys_that_name_a_credential_are_masked(key: str) -> None:
+    record = SecurityAuditLog().append(
+        "allow", "bash", request_meta={key: OPAQUE_PASSWORD}
+    )
+
+    assert record.request_meta[key] == "[REDACTED]"
+
+
+@pytest.mark.parametrize("key", ["monkey", "keyboard", "turkey", "hockey"])
+def test_benign_keys_containing_key_keep_their_values(key: str) -> None:
+    record = SecurityAuditLog().append("allow", "bash", request_meta={key: "banana"})
+
+    assert record.request_meta == {key: "banana"}

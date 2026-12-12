@@ -46,10 +46,24 @@ _SENSITIVE_KEY_PARTS: tuple[str, ...] = (
     "token",
     "secret",
     "password",
-    "key",
+    "passwd",
     "auth",
     "credential",
     "cookie",
+)
+
+#: Compound names that end in ``key`` and carry a credential. A bare ``key``
+#: only counts as a whole word, so ``monkey`` and ``keyboard`` stay readable.
+_SENSITIVE_KEY_COMPOUNDS: tuple[str, ...] = (
+    "apikey",
+    "accesskey",
+    "privatekey",
+    "signingkey",
+    "encryptionkey",
+    "sshkey",
+    "sessionkey",
+    "masterkey",
+    "passkey",
 )
 
 _NAME = r"(?:token|secret|passw(?:or)?d|api[_-]?key|credential)"
@@ -191,8 +205,16 @@ _AUDIT_RULES: tuple[tuple[str, SecretRuleFn], ...] = (
 
 
 def _is_sensitive_key(key: Any) -> bool:
-    key_lower = str(key).lower()
-    return any(part in key_lower for part in _SENSITIVE_KEY_PARTS)
+    text = str(key)
+    # Split camelCase and separators: "apiKey" and "api_key" give "api", "key".
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text).lower()
+    words = re.split(r"[^a-z0-9]+", spaced)
+    if "key" in words or "keys" in words:
+        return True
+    flat = "".join(words)
+    return any(part in flat for part in _SENSITIVE_KEY_PARTS) or any(
+        part in flat for part in _SENSITIVE_KEY_COMPOUNDS
+    )
 
 
 def _sanitize_mapping(
