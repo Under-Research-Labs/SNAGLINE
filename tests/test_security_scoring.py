@@ -325,3 +325,11 @@ def test_security_scoring_out_of_range_thresholds_raise_value_error():
     for not_a_number in (float("nan"), Decimal("NaN")):
         with pytest.raises(ValueError):
             SecurityScoringEngine(ask_threshold=not_a_number)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("key", [1, None, b"bash", ("bash",)])
+def test_security_scoring_rejects_non_str_sensitivity_keys(key):
+    """Issue #1011 follow-up: a non-``str`` key reached ``.lower()`` and died as
+    ``AttributeError``, which a caller's ``except ValueError`` guard never saw."""
+    with pytest.raises(ValueError, match="keys must be strings"):
+        SecurityScoringEngine(tool_sensitivities={key: 50.0})

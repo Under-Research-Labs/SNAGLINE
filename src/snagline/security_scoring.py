@@ -180,6 +180,14 @@ class SecurityScoringEngine:
             )
         if tool_sensitivities:
             for k, v in tool_sensitivities.items():
+                if not isinstance(k, str):
+                    # A non-str key used to reach .lower() and die there as
+                    # AttributeError, which is neither the ValueError contract
+                    # this constructor promises nor a message the operator can
+                    # act on. Report the key itself instead (issue #1011 review).
+                    raise ValueError(
+                        f"tool_sensitivities keys must be strings, got {k!r}"
+                    )
                 self.tool_sensitivities[k.lower()] = _validate_sensitivity(
                     v, f"tool_sensitivities[{k!r}]"
                 )
