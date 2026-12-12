@@ -219,7 +219,9 @@ def test_ingest_raises_type_error_for_non_step_event_under_strict(bad_event, typ
     """fail_open=False surfaces a clear TypeError for non-StepEvent inputs."""
     sink = RecordingSink()
     monitor = Monitor(detectors=[QuietDetector()], sinks=[sink], fail_open=False)
-    with pytest.raises(TypeError, match=f"ingest expected a StepEvent, got {type_name}"):
+    with pytest.raises(
+        TypeError, match=f"ingest expected a StepEvent, got {type_name}"
+    ):
         monitor.ingest(bad_event)
     assert monitor.metrics()["events_dropped"] == 1
     assert monitor.metrics()["events_ingested"] == 0
