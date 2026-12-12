@@ -55,6 +55,74 @@ def test_step_event_accepts_non_empty_identity_strings() -> None:
     assert ev.episode_id == "ep-1"
 
 
+_WRONG_TYPED_FIELDS: tuple[tuple[str, Any, str], ...] = (
+    ("latency_ms", "5", "latency_ms must be a number or None; got str"),
+    ("tokens_in", "10", "tokens_in must be an integer or None; got str"),
+    ("tokens_out", "2", "tokens_out must be an integer or None; got str"),
+    ("tokens_in", True, "tokens_in must be an integer or None; got bool"),
+    ("metadata", ["x"], "metadata must be a dict; got list"),
+    ("metadata", None, "metadata must be a dict; got NoneType"),
+    ("error", "yes", "error must be a boolean; got str"),
+    ("side_effect", 1, "side_effect must be a boolean; got int"),
+)
+
+
+@pytest.mark.parametrize(("field_name", "bad_value", "message"), _WRONG_TYPED_FIELDS)
+def test_step_event_rejects_wrong_typed_field_values(
+    field_name: str, bad_value: Any, message: str
+) -> None:
+    """Wrong-typed numeric and container fields fail at construction (#1063)."""
+    kwargs: dict[str, Any] = {
+        "step_id": "step-1",
+        "episode_id": "ep-1",
+        "timestamp": 1.0,
+        "action_type": "tool",
+        "action_signature": "sig",
+        field_name: bad_value,
+    }
+    with pytest.raises(ValueError) as excinfo:
+        StepEvent(**kwargs)
+    assert str(excinfo.value) == message
+
+
+def test_step_event_accepts_correctly_typed_fields() -> None:
+    ev = StepEvent(
+        step_id="step-1",
+        episode_id="ep-1",
+        timestamp=1.0,
+        action_type="tool",
+        action_signature="sig",
+        tool_name="search",
+        latency_ms=12.5,
+        error=True,
+        error_type="TimeoutError",
+        tokens_in=10,
+        tokens_out=2,
+        metadata={"retry": 1},
+        side_effect=True,
+        intent="lookup",
+    )
+    assert ev.latency_ms == 12.5
+    assert ev.tokens_in == 10
+    assert ev.metadata == {"retry": 1}
+    assert ev.error is True
+    assert ev.side_effect is True
+
+
+def test_step_event_accepts_omitted_optional_numeric_fields() -> None:
+    ev = StepEvent(
+        step_id="step-1",
+        episode_id="ep-1",
+        timestamp=1,
+        action_type="tool",
+        action_signature="sig",
+    )
+    assert ev.latency_ms is None
+    assert ev.tokens_in is None
+    assert ev.tokens_out is None
+    assert ev.metadata == {}
+
+
 def test_continuum_adapter_rejects_empty_run_id() -> None:
     from snagline.adapters.continuum_adapter import ContinuumAdapter
 

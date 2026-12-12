@@ -16,15 +16,19 @@ def _sig(i: int) -> str:
 
 
 def _event(step_id: int, latency: float, episode: str = "ep") -> StepEvent:
-    return StepEvent(
+    event = StepEvent(
         step_id=str(step_id),
         episode_id=episode,
         timestamp=float(step_id),
         action_type="tool_call",
         action_signature=_sig(step_id),
         tool_name="search",
-        latency_ms=latency,
+        latency_ms=None,
     )
+    # Issue #1063 rejects a wrong-typed latency at construction; these tests
+    # pin the detector's own fail-open guard, so the raw value goes in after.
+    object.__setattr__(event, "latency_ms", latency)
+    return event
 
 
 def test_latency_spike_detected():

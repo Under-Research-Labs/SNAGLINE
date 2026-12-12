@@ -38,7 +38,7 @@ def _ev(
     tokens_in: Any = None,
     tokens_out: Any = None,
 ) -> StepEvent:
-    return StepEvent(
+    event = StepEvent(
         step_id=str(i),
         episode_id="ep",
         timestamp=1000.0 + i,
@@ -46,9 +46,14 @@ def _ev(
         action_signature=make_signature("tool_call", "t", "a"),
         tool_name="t",
         latency_ms=latency_ms,
-        tokens_in=tokens_in,
-        tokens_out=tokens_out,
+        tokens_in=None,
+        tokens_out=None,
     )
+    # Issue #1063 rejects these counts at construction; the tests pin the
+    # detectors' own fail-open guards, so the raw values go in after.
+    object.__setattr__(event, "tokens_in", tokens_in)
+    object.__setattr__(event, "tokens_out", tokens_out)
+    return event
 
 
 # --- issue #349: the token detector ----------------------------------------

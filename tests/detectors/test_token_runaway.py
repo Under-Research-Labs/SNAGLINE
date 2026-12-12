@@ -17,16 +17,23 @@ def _event(
     episode: str = "ep",
     **kwargs: Any,
 ) -> StepEvent:
-    return StepEvent(
+    tokens_out = kwargs.pop("tokens_out", None)
+    event = StepEvent(
         step_id=str(step_id),
         episode_id=episode,
         timestamp=float(step_id),
         action_type="tool_call",
         action_signature=f"s{step_id}",
-        tokens_in=tokens,
+        tokens_in=None,
+        tokens_out=None,
         error=False,
         **kwargs,
     )
+    # Issue #1063 rejects wrong-typed token counts at construction; these tests
+    # pin the detector's own fail-open guard, so the raw values go in after.
+    object.__setattr__(event, "tokens_in", tokens)
+    object.__setattr__(event, "tokens_out", tokens_out)
+    return event
 
 
 def _run(d: TokenRunawayDetector, events: list[StepEvent]) -> list:
