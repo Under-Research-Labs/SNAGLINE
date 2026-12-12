@@ -72,6 +72,47 @@ def test_oversized_integer_is_rejected_without_raising() -> None:
     assert collector.snapshot()["episodes_active"] == 0
 
 
+def test_invalid_episode_id_list_leaves_all_metrics_untouched() -> None:
+    collector = SidecarMetricsCollector()
+    before = collector.snapshot()
+
+    collector.record_ingest(["ep-1"], 0.25)  # type: ignore[arg-type]
+
+    assert collector.snapshot() == before
+    assert _counters(collector) == (0, 0, 0.0)
+    assert collector.snapshot()["episodes_active"] == 0
+    assert len(collector._episodes) == 0
+
+
+def test_episode_id_with_raising_str_is_rejected_before_coercion() -> None:
+    class RaisingEpisodeId:
+        def __init__(self) -> None:
+            self.str_calls = 0
+
+        def __str__(self) -> str:
+            self.str_calls += 1
+            raise RuntimeError("must not be coerced")
+
+    collector = SidecarMetricsCollector()
+    invalid = RaisingEpisodeId()
+    before = collector.snapshot()
+
+    collector.record_ingest(invalid, 0.25)  # type: ignore[arg-type]
+
+    assert invalid.str_calls == 0
+    assert collector.snapshot() == before
+    assert collector.snapshot()["episodes_active"] == 0
+
+
+def test_none_episode_id_is_still_accepted() -> None:
+    collector = SidecarMetricsCollector()
+
+    collector.record_ingest(None, 0.5)
+
+    assert _counters(collector) == (1, 1, 0.5)
+    assert collector.snapshot()["episodes_active"] == 0
+
+
 def test_valid_elapsed_still_increments_counters() -> None:
     collector = SidecarMetricsCollector()
 

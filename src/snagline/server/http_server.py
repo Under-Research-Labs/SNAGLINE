@@ -481,17 +481,30 @@ class SidecarMetricsCollector:
             return None
         return number
 
+    @staticmethod
+    def _validated_episode_id(value: object) -> bool:
+        """Accept only string ids and ``None`` before any state mutation.
+
+        Issue #1068 follow-up: coercing an arbitrary object with ``str()``
+        could carry a list repr into the episode gauge, or let an object whose
+        ``__str__`` raises fall through to the outer exception guard as if it
+        had been accepted. The method contract is a string id or no id.
+        """
+        return value is None or isinstance(value, str)
+
     def record_ingest(self, episode_id: str | None, elapsed_seconds: float) -> None:
         """Record one accepted event and its ingest wall time.
 
-        ``elapsed_seconds`` is validated before any counter moves (issue
-        #1068). A sample that is invalid or would overflow the aggregate sum
-        is dropped whole -- it must not pose as a zero-latency observation --
-        and only the first rejection warns, using only the value type. This
-        entry point never raises.
+        ``episode_id`` and ``elapsed_seconds`` are validated before any counter
+        moves (issue #1068). A sample that is invalid or would overflow the
+        aggregate sum is dropped whole -- it must not pose as a zero-latency
+        observation -- and only the first bad elapsed value warns, using only
+        the value type. This entry point never raises.
         """
         warning: str | None = None
         try:
+            if not self._validated_episode_id(episode_id):
+                return
             elapsed = self._validated_elapsed(elapsed_seconds)
             with self._lock:
                 if elapsed is None:
