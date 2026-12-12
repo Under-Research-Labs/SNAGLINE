@@ -119,6 +119,11 @@ def inspect_text(
     text: str, config: PromptInjectionConfig | None = None
 ) -> list[PromptInjectionFinding]:
     """Scan untrusted text against configured prompt injection heuristics."""
+    # A value that is not text at all is a caller mistake, not a clean scan: a
+    # list holding an override phrase used to come back as [] (issue #1062).
+    # bytes keep the behaviour they have today; issue #1042 owns that contract.
+    if not isinstance(text, (str, bytes, bytearray)):
+        raise ValueError(f"text must be a string; got {type(text).__name__}")
     if not text or not isinstance(text, str):
         return []
 

@@ -469,7 +469,8 @@ class Monitor:
         """Run all detectors against ``event`` and dispatch any risks.
 
         Never raises under the default ``fail_open=True``. With
-        ``fail_open=False``, a detector or sink exception propagates.
+        ``fail_open=False``, invalid timestamps raise ``ValueError`` and detector
+        or sink exceptions propagate.
 
         Detection runs under a per-episode lock, but dispatch to sinks happens
         *outside* that lock (issue #8): a slow or network-bound sink (e.g. the
@@ -502,6 +503,9 @@ class Monitor:
                     f"{type(event.episode_id).__name__}"
                 )
             return
+        if not self._fail_open and not _is_finite_number(event.timestamp):
+            raise ValueError("StepEvent.timestamp must be a finite number")
+
         # Per-episode retention cap (issue #184): touch LRU and evict if over
         # cap. Done outside the episode lock so eviction of a different id
         # does not deadlock. Note that "LRU by last-seen is safe" is only true

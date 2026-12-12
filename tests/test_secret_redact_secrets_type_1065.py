@@ -66,9 +66,3 @@ def test_redact_mapping_still_redacts_and_keeps_other_types() -> None:
     )
     assert redacted["env"]["RETRY"] == 3
 
-
-def test_bytes_keep_their_current_behaviour() -> None:
-    # Issue #1023 owns the bytes contract. Until it lands, bytes are returned
-    # unchanged rather than treated as a wrong-typed argument.
-    raw = b"sk-abcdefghijklmnop"
-    assert redact_secrets(raw) == raw  # type: ignore[arg-type]

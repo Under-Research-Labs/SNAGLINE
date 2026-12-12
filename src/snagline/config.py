@@ -599,6 +599,15 @@ def _validated_window_thresholds(cfg: Config) -> None:
                     "band indexes step history, so the detector coerces anything "
                     "below 1 up to 1 and the configured value never takes effect"
                 )
+        if cfg.loop_cycle_min_period > cfg.loop_cycle_max_period:
+            raise ValueError(
+                "loop_cycle_min_period must be <= loop_cycle_max_period; got "
+                f"{cfg.loop_cycle_min_period!r} > "
+                f"{cfg.loop_cycle_max_period!r}. LoopDetector raises its "
+                "effective maximum to the minimum, so an inverted band would "
+                "scan periods above the configured maximum instead of running "
+                "the band the operator wrote"
+            )
     # Cycle mode is off by default; its window only has to be reachable when
     # the scan is actually enabled.
     if (

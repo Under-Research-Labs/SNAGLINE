@@ -47,6 +47,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from snagline._authorization import RuleRequest, RuleVerdict, _is_truncated
 from snagline.events import make_signature
 
 DlpSeverity = Literal["info", "warning", "critical"]
@@ -502,8 +503,10 @@ def redact_text(
     mask: str | None = None,
 ) -> str:
     """Replace sensitive spans in string with safe redacted markers."""
-    if not isinstance(text, str) or not text:
-        return text
+    if not isinstance(text, str):
+        raise ValueError(f"text must be a string; got {type(text).__name__}")
+    if not text:
+        return ""
 
     cfg = config or DlpSecurityConfig()
     # For text redaction, only span-based rules apply directly
@@ -667,29 +670,15 @@ def strongest_severity(findings: Sequence[DlpFinding]) -> DlpSeverity | None:
 _EGRESS_ACTIONS = frozenset({"network", "egress", "post", "send", "write", "unknown"})
 
 
-def _is_truncated(val: Any) -> bool:
-    if isinstance(val, str):
-        return val.endswith("...<truncated>") or len(val) > 4096
-    if isinstance(val, (bytes, bytearray)):
-        return bytes(val).endswith(b"...<truncated>") or len(val) > 4096
-    if isinstance(val, Mapping):
-        return any(_is_truncated(v) for v in val.values())
-    if isinstance(val, (list, tuple, set, frozenset)):
-        return any(_is_truncated(item) for item in val)
-    return False
-
-
 def as_authorize_rule(
     config: DlpSecurityConfig | None = None,
     *,
     actions: frozenset[str] = _EGRESS_ACTIONS,
 ):
     """Build a ``snagline.authorize.Rule`` from data loss prevention findings."""
-    from snagline.authorize import RuleVerdict, ToolRequest
-
     cfg = config or DlpSecurityConfig()
 
-    def _rule(request: ToolRequest) -> RuleVerdict | None:
+    def _rule(request: RuleRequest) -> RuleVerdict | None:
         if request.action not in actions:
             return None
 

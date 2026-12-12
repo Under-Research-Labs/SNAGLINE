@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import re
+from typing import NamedTuple, TypeVar
 
 import pytest
 
@@ -13,10 +14,12 @@ from snagline.authorize import (
     ToolRequest,
     policy_from_dict,
 )
+from snagline.dlp_security import as_authorize_rule as dlp_authorize_rule
 from snagline.secret_security import (
     SecretFinding,
     SecretMatch,
     SecretSecurityConfig,
+    _byte_offsets,
     as_authorize_rule,
     findings_at_or_above,
     inspect_text,
@@ -26,6 +29,8 @@ from snagline.secret_security import (
     scan_matches,
     strongest_severity,
 )
+
+_FrozenBytes = TypeVar("_FrozenBytes", bound=frozenset[bytes])
 
 _MOCK_JWT_PAYLOAD = (
     base64.b64encode(b'{"alg":"HS256","typ":"JWT"}').decode().rstrip("=")
@@ -255,10 +260,11 @@ def test_custom_rule_extension() -> None:
     assert any(f.severity == "critical" for f in findings)
 
     # Verify custom rule works in redaction
-    redacted = redact_secrets(
-        sample, extra_rules=(("mycorp_token", custom_secret_rule),)
-    )
-    assert redacted == "Connecting with [REDACTED:mycorp_token]."
+    for value in (sample, sample.encode(), bytearray(sample.encode())):
+        redacted = redact_secrets(
+            value, extra_rules=(("mycorp_token", custom_secret_rule),)
+        )
+        assert redacted == "Connecting with [REDACTED:mycorp_token]."
 
 
 # ---------------------------------------------------------------------------
@@ -608,3 +614,155 @@ def test_secret_config_rejects_invalid_severity_fields() -> None:
 
     with pytest.raises(ValueError, match="invalid severity override"):
         SecretSecurityConfig(severity_overrides={"aws_access_key": "bogus"})  # type: ignore[arg-type,dict-item]
+
+
+@pytest.mark.parametrize(
+    ("raw", "offsets"),
+    [
+        ("éA".encode(), [0, 2, 3]),
+        (b"\xe2\x82A", [0, 2, 3]),
+        (b"\xe2\xff", [0, 1, 2]),
+        (b"A\xe2\x82", [0, 1, 3]),
+        (b"\xe2\x82" + "éA".encode(), [0, 2, 4, 5]),
+        (b"\xed\xba\x98A", [0, 1, 2, 3, 4]),
+        (b"\xed\xba", [0, 1, 2]),
+    ],
+)
+def test_byte_offsets(raw: bytes, offsets: list[int]) -> None:
+    assert _byte_offsets(raw, set(range(len(offsets)))) == dict(enumerate(offsets))
+
+
+def test_byte_offsets_store_only_requested_boundaries() -> None:
+    raw = "é".encode() * 10_000
+    assert _byte_offsets(raw, {1, 9_999}) == {1: 2, 9_999: 19_998}
+
+
+def test_byte_tool_input_is_snapshotted_and_capped() -> None:
+    value = bytearray(b"sample")
+    request = ToolRequest.from_tool_input("Example", {"data": value})
+    value[:] = b"changed"
+    assert request.tool_input["data"] == b"sample"
+    assert "sample" not in repr(request)
+
+    at_limit = ToolRequest.from_tool_input("Example", {"data": b"A" * 4096})
+    over_limit = ToolRequest.from_tool_input("Example", {"data": b"A" * 8192})
+    assert at_limit.tool_input["data"] == b"A" * 4096
+    assert over_limit.tool_input["data"] == b"A" * 4097
+    literal_marker = ToolRequest.from_tool_input("Example", {"data": b"...<truncated>"})
+    for rule in (as_authorize_rule(), dlp_authorize_rule()):
+        assert rule(at_limit) is None
+        assert rule(literal_marker) is None
+        verdict = rule(over_limit)
+        assert verdict is not None
+        assert verdict.reason == (
+            "resource or payload exceeds maximum length or is truncated"
+        )
+
+
+def test_redact_mapping_accepts_tuple_subclasses() -> None:
+    class Record(NamedTuple):
+        label: str
+        data: bytes
+
+    row = redact_mapping(
+        {"row": Record("sample", b"sk-abcdefghijklmnopqrstuvwxyz123456")}
+    )["row"]
+    assert type(row) is tuple
+    assert row == ("sample", b"[REDACTED:openai_api_key]")
+
+
+def test_redact_mapping_uses_builtin_collection_constructors() -> None:
+    class TaggedList(list[bytes]):
+        def __init__(self, tag: str, values: list[bytes]) -> None:
+            super().__init__(values)
+            self.tag = tag
+
+    class TaggedSet(set[bytes]):
+        def __init__(self, tag: str, values: set[bytes]) -> None:
+            super().__init__(values)
+            self.tag = tag
+
+    class TaggedFrozenSet(frozenset[bytes]):
+        def __new__(
+            cls: type[_FrozenBytes], tag: str, values: set[bytes]
+        ) -> _FrozenBytes:
+            return frozenset.__new__(cls, values)
+
+    result = redact_mapping(
+        {
+            "list": TaggedList("sample", [b"value"]),
+            "set": TaggedSet("sample", {b"value"}),
+            "frozen": TaggedFrozenSet("sample", {b"value"}),
+        }
+    )
+    assert type(result["list"]) is list and result["list"] == [b"value"]
+    assert type(result["set"]) is set and result["set"] == {b"value"}
+    assert type(result["frozen"]) is frozenset and result["frozen"] == frozenset(
+        {b"value"}
+    )
+
+
+def test_bytes_values_inspected_and_redacted_issue_1023() -> None:
+    """Bytes-like secrets must be decoded, inspected, and redacted (#1023)."""
+    secret = b"sk-abcdefghijklmnopqrstuvwxyz123456"
+    assert inspect_text(secret) == inspect_text("sk-abcdefghijklmnopqrstuvwxyz123456")
+    assert {finding.rule_id for finding in inspect_text(secret)} == {"openai_api_key"}
+    assert len(scan_matches(secret)) >= 1
+    assert inspect_text(b"   ") == ()
+    assert inspect_text(b"hello world") == ()
+    assert scan_matches(b"") == []
+
+    for value in (secret, bytearray(secret)):
+        request = ToolRequest.from_tool_input("WebFetch", {"headers": {"token": value}})
+        verdict = dlp_authorize_rule()(request)
+        assert verdict is not None and verdict.decision == "deny"
+        assert "secret:openai_api_key" in verdict.reason
+
+    redacted = redact_mapping(
+        {
+            "k": secret,
+            "nested": [bytearray(b"prefix " + secret + b" suffix")],
+            "clean": b"hello world",
+        }
+    )
+    assert isinstance(redacted["k"], bytes)
+    assert b"sk-abcdefghijklmnopqrstuvwxyz123456" not in redacted["k"]
+    assert b"REDACTED" in redacted["k"]
+    assert isinstance(redacted["nested"][0], bytearray)
+    assert redacted["nested"][0] == b"prefix [REDACTED:openai_api_key] suffix"
+    assert redacted["clean"] == b"hello world"
+
+    # Empty bytes/bytearray return str "" from redact_secrets
+    assert redact_secrets(b"") == ""
+    assert redact_secrets(bytearray()) == ""
+
+    # Multibyte UTF-8 before a secret preserves exact byte offsets in scan_matches
+    prefixed = "café ".encode() + secret
+    matches = scan_matches(prefixed)
+    assert len(matches) == 1
+    assert prefixed[matches[0].start : matches[0].end] == secret
+
+    # Invalid UTF-8 bytes around a secret are preserved byte-for-byte during redaction
+    corrupted_input = b"\xff\xfe " + secret + b" \x80"
+    redacted_corrupted = redact_mapping({"v": corrupted_input})["v"]
+    assert redacted_corrupted.startswith(b"\xff\xfe ")
+    assert redacted_corrupted.endswith(b" \x80")
+    assert secret not in redacted_corrupted
+
+    # Unredacted bytearray is copied rather than aliased
+    clean_buf = bytearray(b"clean")
+    out_buf = redact_mapping({"buf": clean_buf})["buf"]
+    clean_buf[:] = b"sk-abcdefghijklmnopqrstuvwxyz123456"
+    assert out_buf == b"clean"
+
+    # inspect_tool_input scans bytes and bytearray leaves
+    tool_findings = inspect_tool_input({"cmd": b"echo " + secret})
+    assert tool_findings == inspect_text(secret)
+    for buffer in (secret, bytearray(secret)):
+        assert [finding.rule_id for finding in inspect_text(buffer)] == [
+            "openai_api_key"
+        ]
+        assert [(m.rule_id, m.start, m.end) for m in scan_matches(buffer)] == [
+            ("openai_api_key", 0, len(secret))
+        ]
+        assert redact_secrets(buffer) == "[REDACTED:openai_api_key]"

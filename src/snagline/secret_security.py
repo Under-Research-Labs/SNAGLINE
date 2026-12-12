@@ -51,11 +51,13 @@ repository, CI, and identity-provider levels.
 
 from __future__ import annotations
 
+import codecs
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from snagline._authorization import RuleRequest, RuleVerdict, _is_truncated
 from snagline.events import make_signature
 
 SecretSeverity = Literal["info", "warning", "critical"]
@@ -308,21 +310,81 @@ def _active_rule_ids(cfg: SecretSecurityConfig) -> frozenset[str]:
 # ---------------------------------------------------------------------------
 
 
+def _normalize_text(text: str | bytes | bytearray) -> str | None:
+    """Decode bytes-like values to text; return None for unsupported types."""
+    if isinstance(text, (bytes, bytearray)):
+        return bytes(text).decode("utf-8", errors="replace")
+    if isinstance(text, str):
+        return text
+    return None
+
+
+def _byte_offsets(raw: bytes, positions: set[int]) -> dict[int, int]:
+    """Map only the requested decoded character boundaries to byte offsets."""
+    offsets = {0: 0} if 0 in positions else {}
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    position = 0
+    start = 0
+    for idx in range(len(raw) + 1):
+        if len(offsets) == len(positions):
+            break
+        chunk = decoder.decode(raw[idx : idx + 1], final=idx == len(raw))
+        if not chunk:
+            continue
+        pending, _ = decoder.getstate()
+        end = min(idx + 1, len(raw)) - len(pending)
+        for _ in chunk[:-1]:
+            # When one byte emits several characters, all but the last came
+            # from malformed prefixes. Strict decoding gives each prefix's width.
+            try:
+                raw[start:end].decode("utf-8")
+            except UnicodeDecodeError as error:
+                start += error.end
+            position += 1
+            if position in positions:
+                offsets[position] = start
+        start = end
+        position += 1
+        if position in positions:
+            offsets[position] = end
+    return offsets
+
+
 def scan_matches(
-    text: str,
+    text: str | bytes | bytearray,
     config: SecretSecurityConfig | None = None,
     *,
     extra_rules: Sequence[tuple[str, SecretRuleFn]] = (),
 ) -> list[SecretMatch]:
-    """Scan string for secret pattern matches with span offsets."""
-    if not text:
+    """Scan string or bytes for secret pattern matches with span offsets."""
+    if isinstance(text, (bytes, bytearray)):
+        raw = bytes(text)
+        if not raw:
+            return []
+        decoded_text = raw.decode("utf-8", errors="replace")
+        cfg = config or SecretSecurityConfig()
+        matches = _scan_matches(decoded_text, cfg, extra_rules)
+        offsets = _byte_offsets(raw, {pos for m in matches for pos in (m.start, m.end)})
+        return [
+            SecretMatch(
+                rule_id=m.rule_id,
+                severity=m.severity,
+                start=offsets[m.start],
+                end=offsets[m.end],
+                raw_secret=m.raw_secret,
+                match_type=m.match_type,
+            )
+            for m in matches
+        ]
+    decoded = _normalize_text(text)
+    if not decoded:
         return []
     cfg = config or SecretSecurityConfig()
-    return _scan_matches(text, cfg, extra_rules)
+    return _scan_matches(decoded, cfg, extra_rules)
 
 
 def inspect_text(
-    text: str,
+    text: str | bytes | bytearray,
     config: SecretSecurityConfig | None = None,
     *,
     extra_rules: Sequence[tuple[str, SecretRuleFn]] = (),
@@ -332,16 +394,14 @@ def inspect_text(
     The raw secret is never included in the returned findings. A one-way
     SHA-256 hash digest is provided instead.
     """
-    # A wrong-typed argument is a caller mistake, not a clean payload: an int
-    # or None used to come back as "no findings" (issue #1046). bytes keep the
-    # behaviour they have today; issue #1023 owns that contract.
-    if not isinstance(text, (str, bytes)):
+    if not isinstance(text, (str, bytes, bytearray)):
         raise ValueError(f"text must be a string; got {type(text).__name__}")
-    if not isinstance(text, str) or not text.strip():
+    decoded = _normalize_text(text)
+    if decoded is None or not decoded.strip():
         return ()
 
     cfg = config or SecretSecurityConfig()
-    matches = _scan_matches(text, cfg, extra_rules)
+    matches = _scan_matches(decoded, cfg, extra_rules)
     findings: list[SecretFinding] = []
 
     for m in matches:
@@ -381,7 +441,7 @@ def inspect_tool_input(
     findings: list[SecretFinding] = []
 
     def _walk(val: Any) -> None:
-        if isinstance(val, str):
+        if isinstance(val, (str, bytes, bytearray)):
             findings.extend(inspect_text(val, cfg, extra_rules=extra_rules))
         elif isinstance(val, Mapping):
             try:
@@ -423,8 +483,54 @@ def inspect_tool_input(
 # ---------------------------------------------------------------------------
 
 
+def _merge_matches(matches: Sequence[SecretMatch], text: str) -> list[SecretMatch]:
+    """Merge overlapping matches while preserving earlier rule metadata."""
+    merged: list[SecretMatch] = []
+    for m in matches:
+        if not merged or m.start >= merged[-1].end:
+            merged.append(m)
+        elif m.end > merged[-1].end:
+            prev = merged[-1]
+            merged[-1] = SecretMatch(
+                rule_id=prev.rule_id,
+                severity=prev.severity,
+                start=prev.start,
+                end=m.end,
+                raw_secret=text[prev.start : m.end],
+                match_type=prev.match_type,
+            )
+    return merged
+
+
+def _format_replacement(rule_id: str, mask: str | None) -> str:
+    if mask is not None:
+        return mask.replace("{rule_id}", rule_id)
+    return f"[REDACTED:{rule_id}]"
+
+
+def _redact_bytes(
+    val: bytes | bytearray, mask: str | None, cfg: SecretSecurityConfig
+) -> bytes | bytearray:
+    raw = bytes(val)
+    decoded = raw.decode("utf-8", errors="replace")
+    matches = _scan_matches(decoded, cfg, ())
+    if not matches:
+        return bytearray(raw) if isinstance(val, bytearray) else val
+    merged = _merge_matches(matches, decoded)
+    offsets = _byte_offsets(raw, {pos for m in merged for pos in (m.start, m.end)})
+    chunks: list[bytes] = []
+    cursor = 0
+    for m in merged:
+        chunks.append(raw[cursor : offsets[m.start]])
+        chunks.append(_format_replacement(m.rule_id, mask).encode("utf-8"))
+        cursor = offsets[m.end]
+    chunks.append(raw[cursor:])
+    result = b"".join(chunks)
+    return result if isinstance(val, bytes) else bytearray(result)
+
+
 def redact_secrets(
-    text: str,
+    text: str | bytes | bytearray,
     mask: str | None = None,
     config: SecretSecurityConfig | None = None,
     *,
@@ -437,67 +543,38 @@ def redact_secrets(
     """
     # A wrong-typed argument is a caller mistake, not a clean payload: an int,
     # None or a list used to come back unchanged, which read as a successful
-    # redaction with nothing sensitive inside (issue #1065). bytes keep the
-    # behaviour they have today; issue #1023 owns that contract.
-    if not isinstance(text, (str, bytes)):
+    # redaction with nothing sensitive inside (issue #1065). bytes are inspected
+    # through _normalize_text, as #1023 settled.
+    if not isinstance(text, (str, bytes, bytearray)):
         raise ValueError(f"text must be a string; got {type(text).__name__}")
-    if isinstance(text, bytes):
+    decoded = _normalize_text(text)
+    if decoded is None:
         return text  # type: ignore[return-value]
-    if not text:
-        return text
+    if not decoded:
+        return ""
 
     cfg = config or SecretSecurityConfig()
-    matches = _scan_matches(text, cfg, extra_rules)
+    matches = _scan_matches(decoded, cfg, extra_rules)
     if not matches:
-        return text
+        return decoded
 
-    # Merge overlapping or adjacent matches
-    merged: list[SecretMatch] = []
-    for m in matches:
-        if not merged:
-            merged.append(m)
-            continue
-        prev = merged[-1]
-        if m.start < prev.end:
-            # Overlapping match: extend end if necessary
-            if m.end > prev.end:
-                merged[-1] = SecretMatch(
-                    rule_id=prev.rule_id,
-                    severity=prev.severity,
-                    start=prev.start,
-                    end=m.end,
-                    raw_secret=text[prev.start : m.end],
-                    match_type=prev.match_type,
-                )
-        else:
-            merged.append(m)
-
-    # Build redacted string from back to front to preserve slice offsets
-    result = text
-    for m in reversed(merged):
-        replacement = (
-            mask.replace("{rule_id}", m.rule_id)
-            if mask is not None
-            else f"[REDACTED:{m.rule_id}]"
-        )
+    result = decoded
+    for m in reversed(_merge_matches(matches, decoded)):
+        replacement = _format_replacement(m.rule_id, mask)
         result = result[: m.start] + replacement + result[m.end :]
-
     return result
 
 
 def _redact_value(val: Any, mask: str | None, cfg: SecretSecurityConfig) -> Any:
     if isinstance(val, str):
         return redact_secrets(val, mask, cfg)
+    if isinstance(val, (bytes, bytearray)):
+        return _redact_bytes(val, mask, cfg)
     if isinstance(val, Mapping):
         return {k: _redact_value(v, mask, cfg) for k, v in val.items()}
-    if isinstance(val, list):
-        return [_redact_value(item, mask, cfg) for item in val]
-    if isinstance(val, tuple):
-        return tuple(_redact_value(item, mask, cfg) for item in val)
-    if isinstance(val, set):
-        return {_redact_value(item, mask, cfg) for item in val}
-    if isinstance(val, frozenset):
-        return frozenset(_redact_value(item, mask, cfg) for item in val)
+    for container in (list, tuple, set, frozenset):
+        if isinstance(val, container):
+            return container(_redact_value(item, mask, cfg) for item in val)
     return val
 
 
@@ -506,7 +583,7 @@ def redact_mapping(
     mask: str | None = None,
     config: SecretSecurityConfig | None = None,
 ) -> dict[str, Any]:
-    """Recursively redact secrets across dictionary values."""
+    """Recursively redact dictionary values, using built-in collection types."""
     if not isinstance(mapping, Mapping):
         raise ValueError(f"payload must be a mapping; got {type(mapping).__name__}")
 
@@ -537,26 +614,14 @@ def findings_at_or_above(
 # ---------------------------------------------------------------------------
 
 
-def _is_truncated(val: Any) -> bool:
-    if isinstance(val, str):
-        return val.endswith("...<truncated>") or len(val) > 4096
-    if isinstance(val, Mapping):
-        return any(_is_truncated(v) for v in val.values())
-    if isinstance(val, (list, tuple, set, frozenset)):
-        return any(_is_truncated(item) for item in val)
-    return False
-
-
 def as_authorize_rule(config: SecretSecurityConfig | None = None):
     """Build a ``snagline.authorize.Rule`` from secret detection findings.
 
     Scans both ``request.resource`` and any string values in ``request.tool_input``.
     """
-    from snagline.authorize import RuleVerdict, ToolRequest
-
     cfg = config or SecretSecurityConfig()
 
-    def _rule(request: ToolRequest) -> RuleVerdict | None:
+    def _rule(request: RuleRequest) -> RuleVerdict | None:
         if _is_truncated(request.resource) or _is_truncated(request.tool_input):
             return RuleVerdict(
                 rule_id="secret_exposure",
