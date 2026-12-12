@@ -1,0 +1,1 @@
+- `SecurityScoringEngine(tool_sensitivities=...)` now rejects a non-`str` tool key with a `ValueError` naming the key, instead of leaking `AttributeError` from `.lower()`.
