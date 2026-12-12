@@ -65,4 +65,3 @@ def test_redact_mapping_still_redacts_and_keeps_other_types() -> None:
         == "export AWS_ACCESS_KEY_ID=[REDACTED:aws_access_key]"
     )
     assert redacted["env"]["RETRY"] == 3
-
