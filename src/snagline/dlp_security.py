@@ -417,6 +417,15 @@ def scan_text(
     return matches
 
 
+def _is_numeric_leaf(value: Any) -> bool:
+    """True for an ``int``/``float`` payload leaf, false for ``bool``.
+
+    ``bool`` is an ``int`` subclass but is not numeric tool data, so it keeps
+    the pass-through path it had before (#1061).
+    """
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def inspect_payload(
     payload: Any,
     config: DlpSecurityConfig | None = None,
@@ -424,16 +433,26 @@ def inspect_payload(
     path: str = "",
     extra_rules: Sequence[tuple[str, DlpRuleFn]] = (),
 ) -> tuple[DlpFinding, ...]:
-    """Recursively scan an arbitrary payload (string, dict, list) for DLP hits."""
+    """Recursively scan an arbitrary payload (string, number, dict, list) for DLP hits."""
     cfg = config or DlpSecurityConfig()
     findings: list[DlpFinding] = []
 
+    text: str | None
     if isinstance(payload, (str, bytes, bytearray)):
         text = (
             bytes(payload).decode("utf-8", errors="replace")
             if isinstance(payload, (bytes, bytearray))
             else payload
         )
+    elif _is_numeric_leaf(payload):
+        # The payload is deliberately ``Any`` and a number is a plausible
+        # leaf, so the type decision reads the value instead of skipping every
+        # non-container as an uninspected shape (#1061).
+        text = str(payload)
+    else:
+        text = None
+
+    if text is not None:
         matches = scan_text(text, cfg, extra_rules=extra_rules)
         for m in matches:
             sig = (
@@ -629,6 +648,12 @@ def redact_payload(
         return redact_text(payload, cfg, mask=mask)
     if isinstance(payload, (bytes, bytearray)):
         return _redact_bytes(payload, cfg, mask)
+    if _is_numeric_leaf(payload):
+        text = str(payload)
+        redacted = redact_text(text, cfg, mask=mask)
+        # Nothing to redact keeps the number and its type; a hit can only be
+        # expressed as the text marker, so the leaf becomes that string (#1061).
+        return payload if redacted == text else redacted
     if isinstance(payload, Mapping):
         return {k: redact_payload(v, cfg, mask=mask) for k, v in payload.items()}
     if isinstance(payload, tuple):
