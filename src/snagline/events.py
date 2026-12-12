@@ -92,6 +92,43 @@ class StepEvent:
             raise ValueError("step_id must be a non-empty string")
         if not isinstance(self.episode_id, str) or not self.episode_id:
             raise ValueError("episode_id must be a non-empty string")
+        # Numeric and container fields are typed here, not at first use: a
+        # wrong-typed value otherwise survives construction and either raises
+        # ``TypeError`` deep inside a detector or is folded into the detection
+        # math -- ``BaselineProfile.add_event`` sums a string ``latency_ms``
+        # without complaint (issue #1063). ``timestamp`` is deliberately left
+        # to the ingest-time checks: non-strict ingestion documents tolerating
+        # an unusable timestamp without consuming detector state (issue #887).
+        # Only the type name travels in the message; a wrong-typed value can
+        # be an arbitrary object whose ``repr`` may be huge or carry a
+        # credential.
+        if self.latency_ms is not None and (
+            isinstance(self.latency_ms, bool)
+            or not isinstance(self.latency_ms, (int, float))
+        ):
+            raise ValueError(
+                "latency_ms must be a number or None; "
+                f"got {type(self.latency_ms).__name__}"
+            )
+        for label, count in (
+            ("tokens_in", self.tokens_in),
+            ("tokens_out", self.tokens_out),
+        ):
+            if count is None:
+                continue
+            if isinstance(count, bool) or not isinstance(count, int):
+                raise ValueError(
+                    f"{label} must be an integer or None; got {type(count).__name__}"
+                )
+        if not isinstance(self.metadata, dict):
+            raise ValueError(
+                f"metadata must be a dict; got {type(self.metadata).__name__}"
+            )
+        for label, flag in (("error", self.error), ("side_effect", self.side_effect)):
+            if not isinstance(flag, bool):
+                raise ValueError(
+                    f"{label} must be a boolean; got {type(flag).__name__}"
+                )
 
 
 @dataclass(frozen=True, slots=True)
