@@ -79,15 +79,16 @@ def _slow(_: str) -> str:
 _slow.state = {"n": 0}
 
 
-TOOLS = [
-    Tool(name="search", func=_search, description="Search the web for a query."),
-    Tool(name="boom", func=_boom, description="A tool that always fails."),
-    Tool(name="slow", func=_slow, description="A tool whose latency shifts under load."),
-]
-TOOLS_BY_NAME = {t.name: t for t in TOOLS}
+def _build_tools():
+    tools = [
+        Tool(name="search", func=_search, description="Search the web for a query."),
+        Tool(name="boom", func=_boom, description="A tool that always fails."),
+        Tool(name="slow", func=_slow, description="A tool whose latency shifts under load."),
+    ]
+    return tools, {t.name: t for t in tools}
 
 
-def _tool_call(name: str, arg: str = "x") -> AIMessage:
+def _tool_call(name: str, arg: str = "x") -> "AIMessage":
     return AIMessage(
         content="",
         tool_calls=[{"name": name, "args": {"input": arg}, "id": f"call-{name}"}],
@@ -133,6 +134,7 @@ def _build_real_model() -> object | None:
 # Minimal agent loop (real LangChain callbacks fire as the model / tools run)
 # --------------------------------------------------------------------------
 def run_agent(model, handler, max_steps: int = 25) -> None:
+    _, tools_by_name = _build_tools()
     messages = [HumanMessage(content="Run the assigned task.")]
     for _ in range(max_steps):
         ai = model.invoke(messages, config={"callbacks": [handler]})
@@ -140,7 +142,7 @@ def run_agent(model, handler, max_steps: int = 25) -> None:
             print(f"[agent] final answer: {ai.content!r}")
             break
         for tc in ai.tool_calls:
-            tool = TOOLS_BY_NAME[tc["name"]]
+            tool = tools_by_name[tc["name"]]
             try:
                 result = tool.invoke(tc["args"]["input"], config={"callbacks": [handler]})
                 messages.append(HumanMessage(content=str(result)))
