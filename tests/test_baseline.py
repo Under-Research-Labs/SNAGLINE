@@ -132,6 +132,24 @@ def test_cli_baseline_partially_malformed_reports_skipped_lines(tmp_path, capsys
     assert load_baseline(str(out)).skipped_lines == 2
 
 
+def test_baseline_fit_without_tool_events_raises(tmp_path):
+    # Events that are not tool calls count as steps but fit no per-tool
+    # statistics; that profile is just as empty for the detectors.
+    traj = tmp_path / "messages.jsonl"
+    row = _event("search", 100.0)
+    row["action_type"] = "message"
+    traj.write_text(json.dumps(row) + "\n")
+    with pytest.raises(ValueError, match="no usable events"):
+        fit_baseline_from_jsonl(str(traj))
+
+
+def test_semantic_baseline_fit_with_zero_events_raises():
+    from snagline.drift.goal_drift import fit_semantic_baseline
+
+    with pytest.raises(ValueError, match="no usable events"):
+        fit_semantic_baseline([], lambda event: [1.0])
+
+
 def test_baseline_skips_wrong_typed_field_without_aborting(tmp_path):
     # A line with a wrong-typed numeric field is valid JSON and a valid
     # StepEvent (no __post_init__ validation), but blows up in the arithmetic.
