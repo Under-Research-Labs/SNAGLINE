@@ -122,7 +122,7 @@ def test_security_eval_without_policy_reports_policy_not_configured() -> None:
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
             assert resp.status == 200
-            result = json.loads(resp.read())
+            result = json.load(resp)
         assert result["policy_configured"] is False
     finally:
         server.shutdown()
