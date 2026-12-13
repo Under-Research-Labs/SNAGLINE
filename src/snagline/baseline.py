@@ -286,6 +286,10 @@ class BaselineProfile:
     embedding_centroid: list[float] | None = None
     embedding_count: int = 0
     embedding_model: str | None = None
+    # Non-empty trajectory lines the fitter skipped as malformed (#1085).
+    # Provenance for the fit, so a partially corrupt trajectory does not
+    # read as a clean one; only persisted when non-zero.
+    skipped_lines: int = 0
 
     def add_event(self, event: StepEvent) -> None:
         # Coerce the numeric fields *before* any accumulator is touched. A
@@ -315,6 +319,8 @@ class BaselineProfile:
         }
         if self.fitted_at:
             data["fitted_at"] = self.fitted_at
+        if self.skipped_lines:
+            data["skipped_lines"] = self.skipped_lines
         # Emit semantic keys only when actually fitted so legacy structural
         # profiles keep their exact historical byte layout.
         if self.embedding_centroid is not None:
@@ -328,6 +334,7 @@ class BaselineProfile:
         profile = cls(
             total_steps=data.get("total_steps", 0),
             fitted_at=float(data.get("fitted_at", 0.0)),
+            skipped_lines=int(data.get("skipped_lines", 0)),
         )
         for name, tb in data.get("tools", {}).items():
             profile.tools[name] = ToolBaseline.from_dict(tb, name)
@@ -341,7 +348,14 @@ class BaselineProfile:
 
 def fit_baseline_from_jsonl(path: str) -> BaselineProfile:
     """Fit a ``BaselineProfile`` from a JSONL trajectory (mirrors replay's
-    fail-soft line handling: malformed lines are skipped, not fatal)."""
+    fail-soft line handling: malformed lines are skipped, not fatal).
+
+    Raises ``ValueError`` when no line fits an event at all (#1085): an
+    empty profile persisted as if the fit had succeeded leaves every
+    detector comparing against nothing while the pipeline reads success.
+    Skipping individual bad lines stays fail-soft; fitting zero events
+    does not.
+    """
     profile = BaselineProfile(fitted_at=time.time())
     with _open_input(path) as fh:
         for _lineno, line in enumerate(fh, start=1):
@@ -357,8 +371,16 @@ def fit_baseline_from_jsonl(path: str) -> BaselineProfile:
                 # The arithmetic must be covered too, not just parsing (#540).
                 profile.add_event(event)
             except (json.JSONDecodeError, TypeError, ValueError):
-                # Fail-soft, like replay(): a bad line must not abort the fit.
-                continue
+                # Fail-soft, like replay(): a bad line must not abort the
+                # fit, but count it so the caller can report how much of
+                # the trajectory was dropped (#1085).
+                profile.skipped_lines += 1
+                                continue
+    if profile.total_steps == 0:
+        raise ValueError(
+            f"no usable events in {path}: every line was empty, malformed, "
+            "or failed validation, so there is nothing to fit a baseline from"
+        )
     return profile
 
 
