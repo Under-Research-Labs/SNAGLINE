@@ -459,3 +459,4 @@ def test_empty_or_whitespace_allowed_roots_rejected() -> None:
         policy.decide(ToolRequest("read_file", resource="/workspace/app.py")).decision
         == "allow"
     )
+    assert validate_policy_dict({"allowed_tools": [" "]}).allowed_tools == [" "]
