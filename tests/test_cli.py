@@ -328,7 +328,6 @@ def test_main_serve_starts_server(monkeypatch):
     }
 
 
-
 def test_main_serve_warns_when_no_policy_is_set(monkeypatch, capsys, tmp_path):
     """Issue #1087: starting serve without --policy warns on stderr, the
     same way a missing --auth-token does; with --policy it stays quiet."""
