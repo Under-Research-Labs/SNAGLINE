@@ -331,10 +331,20 @@ class BaselineProfile:
 
     @classmethod
     def from_dict(cls, data: dict) -> BaselineProfile:
+        skipped_lines = data.get("skipped_lines", 0)
+        if (
+            isinstance(skipped_lines, bool)
+            or not isinstance(skipped_lines, int)
+            or skipped_lines < 0
+        ):
+            raise ValueError(
+                f"baseline skipped_lines must be a non-negative integer; "
+                f"got {skipped_lines!r}"
+            )
         profile = cls(
             total_steps=data.get("total_steps", 0),
             fitted_at=float(data.get("fitted_at", 0.0)),
-            skipped_lines=int(data.get("skipped_lines", 0)),
+            skipped_lines=skipped_lines,
         )
         for name, tb in data.get("tools", {}).items():
             profile.tools[name] = ToolBaseline.from_dict(tb, name)
@@ -375,11 +385,11 @@ def fit_baseline_from_jsonl(path: str) -> BaselineProfile:
                 # fit, but count it so the caller can report how much of
                 # the trajectory was dropped (#1085).
                 profile.skipped_lines += 1
-                                continue
-    if profile.total_steps == 0:
+                            continue
+    if profile.total_steps == 0 or not profile.tools:
         raise ValueError(
-            f"no usable events in {path}: every line was empty, malformed, "
-            "or failed validation, so there is nothing to fit a baseline from"
+            f"no usable events in {path}: no tool events fitted, so there "
+            "is nothing to fit a baseline from"
         )
     return profile
 
