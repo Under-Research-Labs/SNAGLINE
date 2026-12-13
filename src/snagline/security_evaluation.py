@@ -54,6 +54,12 @@ def evaluate_request(
     res_str = str(resource) if resource is not None else None
 
     # 1. Resolve Policy
+    # Without a policy the verdict defaults to allow and only the
+    # inspectors/score can still block. That state must be visible in the
+    # result (issue #1087): a caller reading "allow" from POST
+    # /security/eval otherwise cannot tell a policy-backed allow from
+    # "no policy was ever configured".
+    policy_configured = policy is not None or policy_path is not None
     active_policy: Policy
     if policy is not None:
         active_policy = policy
@@ -165,6 +171,7 @@ def evaluate_request(
         "tool_name": tool_name,
         "action": action,
         "decision": final_decision,
+        "policy_configured": policy_configured,
         "policy_decision": verdict.decision,
         "score_decision": score_result.decision,
         "security_score": score_result.score,
