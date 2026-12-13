@@ -1547,6 +1547,20 @@ def _cmd_serve(args: argparse.Namespace) -> int:
             "every endpoint is open to anyone who can reach this port",
             file=sys.stderr,
         )
+    if not getattr(args, "policy", None):
+        # Same silence problem as the auth token above (issue #1087):
+        # without --policy, POST /security/eval has no policy rules to
+        # apply, so its verdict defaults to allow unless an inspector or
+        # the risk score blocks. Say so at startup instead of letting the
+        # endpoint look policy-backed; responses also carry
+        # "policy_configured": false in this state.
+        print(
+            "snagline serve: no --policy set; POST /security/eval applies "
+            "no policy rules and defaults to allow unless an inspector or "
+            "the risk score blocks (responses report "
+            '"policy_configured": false)',
+            file=sys.stderr,
+        )
     with suppress(KeyboardInterrupt):
         # TLS kwargs are forwarded only when requested: with no TLS flags the
         # serve() call is exactly what it was before issue #120, byte-for-byte.
