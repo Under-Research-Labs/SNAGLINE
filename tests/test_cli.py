@@ -267,6 +267,14 @@ def test_bench_load_warning_degrades_without_load_average():
     assert _bench_load_warning([None, (9.0, 8)]) is not None
 
 
+def test_system_load_counts_available_cpus(monkeypatch):
+    import snagline.cli as cli
+
+    monkeypatch.setattr(cli.os, "getloadavg", lambda: (3.0, 0.0, 0.0), raising=False)
+    monkeypatch.setattr(cli.os, "sched_getaffinity", lambda pid: {0, 1}, raising=False)
+    assert cli._system_load() == (3.0, 2)
+
+
 def test_main_hook_forwards_to_out(tmp_path, monkeypatch):
     out = tmp_path / "out.jsonl"
     payload = json.dumps(
