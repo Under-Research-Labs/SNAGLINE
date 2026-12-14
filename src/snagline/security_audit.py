@@ -217,35 +217,56 @@ def _is_sensitive_key(key: Any) -> bool:
     )
 
 
+# Nesting deeper than this is masked whole, so a pathological request cannot
+# exhaust the Python stack inside append() and drop the decision from the ledger.
+_MAX_REDACT_DEPTH = 64
+
+
 def _sanitize_mapping(
-    mapping: dict[Any, Any], *, drop: frozenset[str] = frozenset()
+    mapping: dict[Any, Any],
+    *,
+    drop: frozenset[str] = frozenset(),
+    keep: frozenset[str] = frozenset(),
+    depth: int = 0,
 ) -> dict[Any, Any]:
-    """Mask a mapping: sensitive keys wholesale, every other value by content."""
+    """Mask a mapping: sensitive keys wholesale, every other value by content.
+
+    Keys in ``drop`` are left out. Keys in ``keep`` are written as they are,
+    for fields that name what a record is about rather than carry a secret.
+    """
     sanitized: dict[Any, Any] = {}
     for k, v in mapping.items():
         if k in drop:
             continue
-        sanitized[k] = "[REDACTED]" if _is_sensitive_key(k) else _redact_value(v)
+        if k in keep:
+            sanitized[k] = v
+        elif _is_sensitive_key(k):
+            sanitized[k] = "[REDACTED]"
+        else:
+            sanitized[k] = _redact_value(v, depth + 1)
     return sanitized
 
 
-def _redact_value(value: Any) -> Any:
+def _redact_value(value: Any, depth: int = 0) -> Any:
     """Mask every credential a value carries, however deeply it is nested.
 
     Strings are scanned for the built-in secret patterns and the audit
     patterns above. Mappings go through the key-name check as well, and lists
     and tuples are walked item by item, so a secret inside
-    ``{"headers": [{"authorization": ...}]}`` is masked too.
+    ``{"headers": [{"authorization": ...}]}`` is masked too. A value nested
+    deeper than ``_MAX_REDACT_DEPTH`` is masked whole.
     """
     if isinstance(value, str):
         return redact_secrets(value, extra_rules=_AUDIT_RULES)
+    if not isinstance(value, (dict, list, tuple)):
+        return value
+    if depth > _MAX_REDACT_DEPTH:
+        return "[REDACTED:too_deep]"
     if isinstance(value, dict):
-        return _sanitize_mapping(value)
+        return _sanitize_mapping(value, depth=depth)
     if isinstance(value, list):
-        return [_redact_value(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_redact_value(item) for item in value)
-    return value
+        return [_redact_value(item, depth + 1) for item in value]
+    return tuple(_redact_value(item, depth + 1) for item in value)
 
 
 def _manifest_path(log_path: Path) -> Path:
@@ -625,9 +646,16 @@ class SecurityAuditLog:
         """Sanitize findings to ensure raw secrets or credentials are not preserved.
 
         The ``raw`` field is dropped, and the other values are scanned like
-        request metadata, since a rule's reason may quote the request.
+        request metadata, since a rule's reason may quote the request. The
+        ``tool_name`` and ``action`` fields are kept as they are, so a finding
+        still says which tool and action it was about.
         """
-        return [_sanitize_mapping(f, drop=frozenset({"raw"})) for f in findings]
+        return [
+            _sanitize_mapping(
+                f, drop=frozenset({"raw"}), keep=frozenset({"tool_name", "action"})
+            )
+            for f in findings
+        ]
 
     def verify(self) -> tuple[bool, str | None]:
         """Verify the integrity of the hash chain, and of the witness when there is one.

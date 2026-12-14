@@ -16,6 +16,7 @@ from snagline.security_audit import SecurityAuditLog, verify_audit_log_file
 
 ANTHROPIC_KEY = "sk-ant-" + "api03-" + "Q7vX2mN9pL4kR8tW1yZ6bC3dF5gH0jS"
 SHORT_TOKEN = "sk-ant-" + "api03-" + "REALSECRET"
+KEY_SHAPED_TOOL = "sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2"
 OPAQUE_TOKEN = "9f8e7d6c5b4a" + "39281706"
 JWT = "eyJ" + "hbGciOiJIUzI1" + ".eyJ" + "zdWIiOiIxMjM0" + "." + "SflKxwRJSMeKKF2QT4"
 DB_PASSWORD = "hunter2" + "Prod"
@@ -257,3 +258,47 @@ def test_benign_keys_containing_key_keep_their_values(key: str) -> None:
     record = SecurityAuditLog().append("allow", "bash", request_meta={key: "banana"})
 
     assert record.request_meta == {key: "banana"}
+
+
+def test_a_finding_keeps_the_tool_name_and_action_it_is_about() -> None:
+    # A tool literally named like a provider key stays readable; the reason is
+    # still scanned and the raw field is still dropped.
+    findings: list[dict[str, Any]] = [
+        {
+            "rule_id": "custom",
+            "decision": "deny",
+            "tool_name": KEY_SHAPED_TOOL,
+            "action": "execute",
+            "reason": f"blocked curl with Authorization: Bearer {OPAQUE_TOKEN}",
+            "raw": OPAQUE_TOKEN,
+        }
+    ]
+
+    record = SecurityAuditLog().append("deny", "bash", rule_findings=findings)
+
+    assert record.rule_findings == [
+        {
+            "rule_id": "custom",
+            "decision": "deny",
+            "tool_name": KEY_SHAPED_TOOL,
+            "action": "execute",
+            "reason": (
+                "blocked curl with Authorization: Bearer "
+                "[REDACTED:authorization_header]"
+            ),
+        }
+    ]
+
+
+def test_a_pathologically_deep_request_is_masked_not_dropped() -> None:
+    deep: dict[str, Any] = {}
+    cursor = deep
+    for _ in range(2000):
+        cursor["next"] = {}
+        cursor = cursor["next"]
+    cursor["leaf"] = f"Authorization: Bearer {OPAQUE_TOKEN}"
+
+    record = SecurityAuditLog().append("allow", "bash", request_meta={"resource": deep})
+
+    assert OPAQUE_TOKEN not in json.dumps(record.request_meta)
+    assert "[REDACTED:too_deep]" in json.dumps(record.request_meta)
