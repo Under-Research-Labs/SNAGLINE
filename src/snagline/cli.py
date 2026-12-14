@@ -1730,10 +1730,10 @@ def _system_load() -> tuple[float, int] | None:
         load = os.getloadavg()[0]
     except (AttributeError, OSError):
         return None
-    try:       
-        cpus = len(os.sched_getaffinity(0))   
-    except (AttributeError, OSError):        
-        cpus = os.cpu_count() or 1   
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
     return load, cpus or 1
 
 
