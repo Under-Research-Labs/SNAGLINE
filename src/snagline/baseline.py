@@ -380,7 +380,7 @@ def fit_baseline_from_jsonl(path: str) -> BaselineProfile:
                 # wrong-typed numeric field still parses and only fails here.
                 # The arithmetic must be covered too, not just parsing (#540).
                 profile.add_event(event)
-            except (json.JSONDecodeError, TypeError, ValueError):
+            except (json.JSONDecodeError, OverflowError, TypeError, ValueError):
                 # Fail-soft, like replay(): a bad line must not abort the
                 # fit, but count it so the caller can report how much of
                 # the trajectory was dropped (#1085).
