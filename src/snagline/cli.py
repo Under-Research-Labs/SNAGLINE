@@ -1725,12 +1725,16 @@ def _inline_benchmark(
 
 def _system_load() -> tuple[float, int] | None:
     """One-minute load average and CPU count, or None where the platform
-    cannot report a load average (``os.getloadavg`` is Unix-only)."""
+    cannot report a load average."""
     try:
         load = os.getloadavg()[0]
     except (AttributeError, OSError):
         return None
-    return load, os.cpu_count() or 1
+    try:       
+        cpus = len(os.sched_getaffinity(0))   
+    except (AttributeError, OSError):        
+        cpus = os.cpu_count() or 1   
+        return load, cpus or 1
 
 
 def _bench_load_warning(samples: list[tuple[float, int] | None]) -> str | None:
