@@ -1734,7 +1734,7 @@ def _system_load() -> tuple[float, int] | None:
         cpus = len(os.sched_getaffinity(0))   
     except (AttributeError, OSError):        
         cpus = os.cpu_count() or 1   
-        return load, cpus or 1
+    return load, cpus or 1
 
 
 def _bench_load_warning(samples: list[tuple[float, int] | None]) -> str | None:
