@@ -79,6 +79,26 @@ def test_baseline_skips_malformed_lines(tmp_path):
     assert "search" in profile.tools
 
 
+def test_baseline_skips_oversized_integer_line(tmp_path):
+    # An oversized integer latency raises OverflowError on float(), not
+    # ValueError; it must count as a skipped line, not abort the fit.
+    traj = tmp_path / "oversized.jsonl"
+    rows = [_event("search", 10**400), _event("search", 100.0)]
+    traj.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+
+    profile = fit_baseline_from_jsonl(str(traj))
+    assert profile.skipped_lines == 1
+    assert profile.tools["search"].count == 1
+    assert abs(profile.tools["search"].mean_latency - 100.0) < 1e-6
+
+
+def test_baseline_only_oversized_integer_line_raises(tmp_path):
+    traj = tmp_path / "oversized_only.jsonl"
+    traj.write_text(json.dumps(_event("search", 10**400)) + "\n")
+    with pytest.raises(ValueError, match="no usable events"):
+        fit_baseline_from_jsonl(str(traj))
+
+
 def test_baseline_fit_with_zero_usable_events_raises(tmp_path):
     # Issue #1085: skipping bad lines is fail-soft, but fitting zero events
     # must not return an empty profile that looks like a successful fit.
