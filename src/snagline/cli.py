@@ -1723,6 +1723,35 @@ def _inline_benchmark(
     return stats
 
 
+def _system_load() -> tuple[float, int] | None:
+    """One-minute load average and CPU count, or None where the platform
+    cannot report a load average (``os.getloadavg`` is Unix-only)."""
+    try:
+        load = os.getloadavg()[0]
+    except (AttributeError, OSError):
+        return None
+    return load, os.cpu_count() or 1
+
+
+def _bench_load_warning(samples: list[tuple[float, int] | None]) -> str | None:
+    """Warning for a bench run taken under high system load, else None.
+
+    A load average above one runnable task per core means the timings were
+    competing for CPU and are not comparable to published figures (#1086).
+    """
+    measured = [sample for sample in samples if sample is not None]
+    if not measured:
+        return None
+    load, cpus = max(measured, key=lambda sample: sample[0] / sample[1])
+    if load / cpus <= 1.0:
+        return None
+    return (
+        f"snagline bench: warning: system load is high "
+        f"({load:.2f} on {cpus} cores); timings are not comparable "
+        f"to published figures"
+    )
+
+
 def _cmd_bench() -> int:
     try:
         from benchmarks.overhead_benchmark import run_benchmark
@@ -1731,7 +1760,11 @@ def _cmd_bench() -> int:
         # shipped, so fall back to an inline measurement rather than crashing.
         run_benchmark = _inline_benchmark
 
+    load_before = _system_load()
     stats = run_benchmark()
+    warning = _bench_load_warning([load_before, _system_load()])
+    if warning:
+        print(warning, file=sys.stderr)
     print("snagline overhead benchmark")
     print(f"  steps measured : {stats['n']}")
     print(f"  median        : {stats['median_us']:.2f} us/step")
