@@ -385,7 +385,7 @@ def fit_baseline_from_jsonl(path: str) -> BaselineProfile:
                 # fit, but count it so the caller can report how much of
                 # the trajectory was dropped (#1085).
                 profile.skipped_lines += 1
-                        continue
+                continue
     if profile.total_steps == 0 or not profile.tools:
         raise ValueError(
             f"no usable events in {path}: no tool events fitted, so there "
