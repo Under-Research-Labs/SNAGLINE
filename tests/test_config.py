@@ -114,3 +114,18 @@ def test_numeric_boundary(field: str, accepted: float, rejected: float) -> None:
     kwargs[field] = rejected
     with pytest.raises(ValueError, match=rf"\b{field}\b"):
         Config(**kwargs)
+
+
+@pytest.mark.parametrize("field", ["loop_cycle_min_period", "loop_cycle_max_period"])
+@pytest.mark.parametrize("value", [False, math.nan, math.inf, -math.inf, -0.5])
+def test_enabled_cycle_rejects_invalid_period(field: str, value: float) -> None:
+    kwargs: dict[str, Any] = {field: value}
+    with pytest.raises(ValueError, match=rf"{field} must be an integer >= 1"):
+        Config(loop_cycle_enabled=True, **kwargs)
+
+
+def test_enabled_cycle_accepts_period_one() -> None:
+    cfg = Config(
+        loop_cycle_enabled=True, loop_cycle_min_period=1, loop_cycle_max_period=1
+    )
+    assert cfg.loop_cycle_min_period == cfg.loop_cycle_max_period == 1
