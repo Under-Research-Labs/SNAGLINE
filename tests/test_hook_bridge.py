@@ -816,4 +816,5 @@ def test_graceful_stop_escalates_to_kill_when_the_child_ignores_signals(
             proc.stdout.close()
     if os.name != "nt":
         # POSIX proof of escalation: only SIGKILL gets through the ignores.
-        assert proc.returncode == -signal.SIGKILL
+        sigkill = getattr(signal, "SIGKILL")
+        assert proc.returncode == -sigkill
