@@ -71,12 +71,15 @@ def test_invalid_number_names_field(field: str, value: float) -> None:
         Config(**kwargs)
 
 
-# A lower bound alone doesn't imply a finiteness check in direct construction.
+# Only these fields reject +inf with ValueError. Other fields accept it, except
+# side_effect_allowed_repeats, where int(math.inf) raises OverflowError.
 @pytest.mark.parametrize(
     "field",
     [
         *_FRACTIONS,
         "halt_timeout_s",
+        "cascade_error_threshold",
+        "loop_repeat_threshold",
         "min_severity_for_halt",
         "semantic_drift_tolerance",
         "cusum_refit_every",
@@ -116,6 +119,7 @@ def test_numeric_boundary(field: str, accepted: float, rejected: float) -> None:
         Config(**kwargs)
 
 
+# test_loop_cycle_period_validation_986.py already covers True, 0, -1 and 1.5.
 @pytest.mark.parametrize("field", ["loop_cycle_min_period", "loop_cycle_max_period"])
 @pytest.mark.parametrize("value", [False, math.nan, math.inf, -math.inf, -0.5])
 def test_enabled_cycle_rejects_invalid_period(field: str, value: float) -> None:
