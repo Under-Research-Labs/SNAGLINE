@@ -147,6 +147,9 @@ class BatchingSink:
                 f"got {max_per_second!r}"
             )
         self._min_gap = 1.0 / max_per_second if max_per_second is not None else 0.0
+        # A tiny positive rate can overflow when converted to seconds.
+        if not math.isfinite(self._min_gap):
+            raise ValueError("max_per_second is too small for a finite delivery gap")
         self._queue: collections.deque[FailureRisk] = collections.deque()
         self._lock = threading.Lock()
         # Delivery pacing is shared across every batch and flush path. Keep it
