@@ -66,7 +66,7 @@ class HeartbeatSink:
                 f"not {type(path).__name__}"
             )
         text = os.fspath(path)
-        if not isinstance(text, (str, bytes)) or not text:
+        if not isinstance(text, (str, bytes)) or not text.strip():
             raise ValueError("HeartbeatSink path must be a non-empty path")
         self._path = text
         self._fault_logged = False
