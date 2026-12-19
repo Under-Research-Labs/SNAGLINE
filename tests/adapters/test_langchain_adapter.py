@@ -118,9 +118,8 @@ def test_tool_id_preserves_component_boundaries() -> None:
         h.on_tool_start({"id": parts}, "same", run_id="r1")
         h.on_tool_end("done", run_id="r1")
 
-    first, second = mon.events
-    assert first.action_signature != second.action_signature
-    assert first.side_effect and not second.side_effect
+    assert [event.side_effect for event in mon.events] == [True, False]
+    assert mon.events[0].action_signature != mon.events[1].action_signature
 
 
 def test_chain_id_preserves_namespace() -> None:
