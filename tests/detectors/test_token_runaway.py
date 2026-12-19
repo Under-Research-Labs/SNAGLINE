@@ -214,9 +214,7 @@ def test_bool_fractional_and_string_knobs_are_rejected():
 def test_valid_knob_types_keep_working():
     """Issue #928 regression guard: genuine int/float values and the
     unbudgeted None path behave exactly as before."""
-    d = TokenRunawayDetector(
-        budget_total_tokens=1000, min_samples=5, warn_fraction=0.5
-    )
+    d = TokenRunawayDetector(budget_total_tokens=1000, min_samples=5, warn_fraction=0.5)
     assert d.budget == 1000
     assert d.min_samples == 5
     assert d.warn_fraction == 0.5
