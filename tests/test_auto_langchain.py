@@ -80,8 +80,8 @@ def test_decorated_ainvoke_records_failure_on_await() -> None:
         asyncio.run(pending)
 
     assert before_await == 0
-    (event,) = mon.events
-    assert event.error is True
+    assert len(mon.events) == 1
+    assert mon.events[0].error is True
 
 
 def _force_absent(monkeypatch):
