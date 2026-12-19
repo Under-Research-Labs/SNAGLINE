@@ -99,6 +99,20 @@ class _BytesWrapper:
         return self._value
 
 
+@pytest.mark.parametrize(
+    "path", ["   ", b" \t", _TextWrapper("\n"), _BytesWrapper(b"  ")]
+)
+def test_a_blank_path_is_refused_at_construction(
+    path: str | bytes | _TextWrapper | _BytesWrapper,
+) -> None:
+    with pytest.raises(ValueError, match="non-empty path"):
+        HeartbeatSink(path)
+
+
+def test_a_nonblank_path_preserves_spaces() -> None:
+    assert HeartbeatSink(" heartbeat ")._path == " heartbeat "
+
+
 def test_a_duck_typed_path_like_is_accepted(tmp_path) -> None:
     # ``os.PathLike`` is an ABC whose ``__subclasshook__`` accepts any object
     # defining ``__fspath__``, which is the acceptance ``os.utime`` has.
