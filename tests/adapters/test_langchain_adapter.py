@@ -111,6 +111,18 @@ def test_tool_id_matches_side_effect_tools() -> None:
     assert mon.events[0].side_effect is True
 
 
+def test_tool_id_preserves_component_boundaries() -> None:
+    mon = _monitor()
+    h = SnaglineCallbackHandler(mon, "ep1", side_effect_tools={r"foo\.bar.Baz"})
+    for parts in (["foo.bar", "Baz"], ["foo", "bar.Baz"]):
+        h.on_tool_start({"id": parts}, "same", run_id="r1")
+        h.on_tool_end("done", run_id="r1")
+
+    first, second = mon.events
+    assert first.action_signature != second.action_signature
+    assert first.side_effect and not second.side_effect
+
+
 def test_chain_id_preserves_namespace() -> None:
     mon = _monitor()
     h = SnaglineCallbackHandler(mon, "ep1")

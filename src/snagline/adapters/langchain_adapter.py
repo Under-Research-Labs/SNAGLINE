@@ -49,7 +49,11 @@ def _serialized_name(serialized: dict | None, fallback: str) -> str:
         return fallback
     name = serialized.get("name") or serialized.get("id") or fallback
     if isinstance(name, (list, tuple)):
-        return ".".join(map(str, name))
+        # Escape separators within components so ["a.b", "c"] and ["a", "b.c"]
+        # keep distinct signatures and side-effect allowlist entries.
+        return ".".join(
+            str(part).replace("\\", "\\\\").replace(".", r"\.") for part in name
+        )
     return str(name)
 
 
