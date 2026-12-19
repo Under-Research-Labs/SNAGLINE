@@ -53,6 +53,7 @@ normalized hashes, counts, timestamps, booleans.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from collections import Counter, deque
 from collections.abc import Callable
@@ -68,6 +69,8 @@ from snagline.detectors.windowing import (
 )
 from snagline.events import StepEvent
 from snagline.risk import FailureRisk, TriggerType
+
+logger = logging.getLogger("snagline")
 
 # Triggers added by the hardening modes (issue #89). These strings are API:
 # downstream policy layers map them by name. They live in the TriggerType
@@ -177,6 +180,15 @@ class LoopDetector:
         )
         self.loop_stall_enabled = cfg.loop_stall_enabled
         self.loop_stall_steps = cfg.loop_stall_steps
+        # A non-callable normalizer is a setup-time configuration error: with
+        # near-duplicate hardening on, observe() calls it before the plain loop
+        # trigger runs, so the TypeError escaped observe() and took the plain
+        # loop alert with it, while Monitor.ingest swallowed the fault fail-open
+        # on every event (issue #955).
+        if normalizer is not None and not callable(normalizer):
+            raise ValueError(
+                f"normalizer must be callable or None, got {type(normalizer).__name__}"
+            )
         self._normalize = normalizer or default_normalizer
         # Window auto-scaling (issue #92): inert unless cfg.window_scale_steps
         # > 0, in which case every window grows as base * ceil(len/steps),
@@ -220,6 +232,18 @@ class LoopDetector:
 
     def observe(self, event: StepEvent) -> FailureRisk | None:
         if not has_valid_timestamp(event, self.name):
+            return None
+        # An empty or non-string signature carries none of the evidence loop
+        # detection runs on; comparing it literally would treat unrelated
+        # unsigned steps as repeats (a non-string such as 123 repeats across
+        # distinct tools just like ""). Drop it before any mode sees it, as
+        # latency_anomaly drops unusable samples.
+        if not isinstance(event.action_signature, str) or not event.action_signature:
+            logger.debug(
+                "snagline: loop ignoring step %r with unusable action_signature %r",
+                event.step_id,
+                event.action_signature,
+            )
             return None
         hardened = self._observe_hardened(event) if self._any_mode else None
         plain = self._observe_plain(event)

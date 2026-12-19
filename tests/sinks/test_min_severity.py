@@ -22,7 +22,9 @@ def make_sink(request: pytest.FixtureRequest) -> Callable[[str | None], AlertSin
     factories: dict[str, Callable[[str | None], AlertSink]] = {
         "console": lambda level: ConsoleSink(min_severity=level),
         "webhook": lambda level: WebhookSink("http://localhost", min_severity=level),
-        "slack": lambda level: SlackSink("http://localhost", min_severity=level),
+        "slack": lambda level: SlackSink(
+            "https://hooks.slack.com/services/T000/B000/secret", min_severity=level
+        ),
         "logging": lambda level: LoggingSink(min_severity=level),
         "pagerduty": lambda level: PagerDutySink("test-key", min_severity=level),
     }

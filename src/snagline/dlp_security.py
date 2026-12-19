@@ -41,11 +41,13 @@ LIMITATIONS / known boundary classes
 
 from __future__ import annotations
 
+import codecs
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from snagline._authorization import RuleRequest, RuleVerdict, _is_truncated
 from snagline.events import make_signature
 
 DlpSeverity = Literal["info", "warning", "critical"]
@@ -134,6 +136,25 @@ class DlpSecurityConfig:
                 raise ValueError(
                     f"invalid severity override {sev!r} for rule {rule_id!r}; "
                     f"must be one of {sorted(_SEVERITY_RANK)}"
+                )
+        # Unknown rule ids silently turn DLP into a no-op (a typo in
+        # enabled_rules disables every detection; a typo in disabled_rules
+        # or an override key is ignored). Reject them loudly like the
+        # declarative policy path does (issue #927).
+        valid_ids = _valid_dlp_rule_ids()
+        for label, ids in (
+            ("enabled_rules", self.enabled_rules),
+            ("disabled_rules", self.disabled_rules),
+            ("severity_overrides", frozenset(self.severity_overrides)),
+        ):
+            if ids is None:
+                continue
+            unknown = set(ids) - valid_ids
+            if unknown:
+                raise ValueError(
+                    f"invalid {label} ids {sorted(unknown)}; "
+                    "known ids are the built-in PII ids and "
+                    "'secret:<id>' credential ids"
                 )
 
 
@@ -297,6 +318,20 @@ BUILTIN_DLP_RULE_IDS: frozenset[str] = frozenset(
 )
 
 
+def _valid_dlp_rule_ids() -> frozenset[str]:
+    """Ids that :func:`scan_text` can actually honour.
+
+    The built-in PII ids plus the ``secret:<id>`` ids synthesized from
+    secret_security when ``include_secrets`` is true. Matches the set the
+    declarative policy path accepts (``authorize.py``).
+    """
+    from snagline.secret_security import BUILTIN_RULE_IDS as SECRET_BUILTIN_RULE_IDS
+
+    return BUILTIN_DLP_RULE_IDS | frozenset(
+        f"secret:{sid}" for sid in SECRET_BUILTIN_RULE_IDS
+    )
+
+
 # ---------------------------------------------------------------------------
 # Core Scanner
 # ---------------------------------------------------------------------------
@@ -321,6 +356,8 @@ def scan_text(
     extra_rules: Sequence[tuple[str, DlpRuleFn]] = (),
 ) -> list[DlpMatch]:
     """Scan string for DLP pattern matches."""
+    if not isinstance(text, str):
+        raise ValueError(f"text must be a string; got {type(text).__name__}")
     if not text:
         return []
 
@@ -380,6 +417,15 @@ def scan_text(
     return matches
 
 
+def _is_numeric_leaf(value: Any) -> bool:
+    """True for an ``int``/``float`` payload leaf, false for ``bool``.
+
+    ``bool`` is an ``int`` subclass but is not numeric tool data, so it keeps
+    the pass-through path it had before (#1061).
+    """
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def inspect_payload(
     payload: Any,
     config: DlpSecurityConfig | None = None,
@@ -387,12 +433,27 @@ def inspect_payload(
     path: str = "",
     extra_rules: Sequence[tuple[str, DlpRuleFn]] = (),
 ) -> tuple[DlpFinding, ...]:
-    """Recursively scan an arbitrary payload (string, dict, list) for DLP hits."""
+    """Recursively scan an arbitrary payload (string, number, dict, list) for DLP hits."""
     cfg = config or DlpSecurityConfig()
     findings: list[DlpFinding] = []
 
-    if isinstance(payload, str):
-        matches = scan_text(payload, cfg, extra_rules=extra_rules)
+    text: str | None
+    if isinstance(payload, (str, bytes, bytearray)):
+        text = (
+            bytes(payload).decode("utf-8", errors="replace")
+            if isinstance(payload, (bytes, bytearray))
+            else payload
+        )
+    elif _is_numeric_leaf(payload):
+        # The payload is deliberately ``Any`` and a number is a plausible
+        # leaf, so the type decision reads the value instead of skipping every
+        # non-container as an uninspected shape (#1061).
+        text = str(payload)
+    else:
+        text = None
+
+    if text is not None:
+        matches = scan_text(text, cfg, extra_rules=extra_rules)
         for m in matches:
             sig = (
                 m.value_signature
@@ -461,8 +522,10 @@ def redact_text(
     mask: str | None = None,
 ) -> str:
     """Replace sensitive spans in string with safe redacted markers."""
-    if not isinstance(text, str) or not text:
-        return text
+    if not isinstance(text, str):
+        raise ValueError(f"text must be a string; got {type(text).__name__}")
+    if not text:
+        return ""
 
     cfg = config or DlpSecurityConfig()
     # For text redaction, only span-based rules apply directly
@@ -520,6 +583,58 @@ def redact_text(
     return result
 
 
+def _decode_with_byte_offsets(raw: bytes) -> tuple[str, list[int]]:
+    """Decode UTF-8 bytes with replacement and map each char index to a byte offset."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    chars: list[str] = []
+    offsets: list[int] = [0]
+    for idx in range(len(raw)):
+        ch = decoder.decode(raw[idx : idx + 1], final=(idx == len(raw) - 1))
+        if ch:
+            for c in ch:
+                chars.append(c)
+                offsets.append(idx + 1)
+    return "".join(chars), offsets
+
+
+def _redact_bytes(
+    payload: bytes | bytearray,
+    cfg: DlpSecurityConfig,
+    mask: str | None,
+) -> bytes | bytearray:
+    """Decode bytes-like payload, redact matched byte spans, and preserve unrelated bytes."""
+    raw = bytes(payload)
+    decoded, offsets = _decode_with_byte_offsets(raw)
+    matches = scan_text(decoded, cfg)
+    if not matches:
+        return bytearray(payload) if isinstance(payload, bytearray) else payload
+    merged: list[DlpMatch] = []
+    for m in matches:
+        if not merged or m.start >= merged[-1].end:
+            merged.append(m)
+        elif m.end > merged[-1].end:
+            prev = merged[-1]
+            merged[-1] = DlpMatch(
+                rule_id=prev.rule_id,
+                severity=prev.severity,
+                start=prev.start,
+                end=m.end,
+                raw_value=decoded[prev.start : m.end],
+                match_type=prev.match_type,
+                redacted_value=prev.redacted_value,
+                value_signature=prev.value_signature,
+            )
+    out = raw
+    for m in reversed(merged):
+        marker = (
+            mask.replace("{rule_id}", m.rule_id)
+            if mask is not None
+            else f"[REDACTED:{m.rule_id}]"
+        )
+        out = out[: offsets[m.start]] + marker.encode("utf-8") + out[offsets[m.end] :]
+    return out if isinstance(payload, bytes) else bytearray(out)
+
+
 def redact_payload(
     payload: Any,
     config: DlpSecurityConfig | None = None,
@@ -531,6 +646,14 @@ def redact_payload(
 
     if isinstance(payload, str):
         return redact_text(payload, cfg, mask=mask)
+    if isinstance(payload, (bytes, bytearray)):
+        return _redact_bytes(payload, cfg, mask)
+    if _is_numeric_leaf(payload):
+        text = str(payload)
+        redacted = redact_text(text, cfg, mask=mask)
+        # Nothing to redact keeps the number and its type; a hit can only be
+        # expressed as the text marker, so the leaf becomes that string (#1061).
+        return payload if redacted == text else redacted
     if isinstance(payload, Mapping):
         return {k: redact_payload(v, cfg, mask=mask) for k, v in payload.items()}
     if isinstance(payload, tuple):
@@ -572,27 +695,15 @@ def strongest_severity(findings: Sequence[DlpFinding]) -> DlpSeverity | None:
 _EGRESS_ACTIONS = frozenset({"network", "egress", "post", "send", "write", "unknown"})
 
 
-def _is_truncated(val: Any) -> bool:
-    if isinstance(val, str):
-        return val.endswith("...<truncated>") or len(val) > 4096
-    if isinstance(val, Mapping):
-        return any(_is_truncated(v) for v in val.values())
-    if isinstance(val, (list, tuple, set, frozenset)):
-        return any(_is_truncated(item) for item in val)
-    return False
-
-
 def as_authorize_rule(
     config: DlpSecurityConfig | None = None,
     *,
     actions: frozenset[str] = _EGRESS_ACTIONS,
 ):
     """Build a ``snagline.authorize.Rule`` from data loss prevention findings."""
-    from snagline.authorize import RuleVerdict, ToolRequest
-
     cfg = config or DlpSecurityConfig()
 
-    def _rule(request: ToolRequest) -> RuleVerdict | None:
+    def _rule(request: RuleRequest) -> RuleVerdict | None:
         if request.action not in actions:
             return None
 

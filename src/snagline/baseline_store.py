@@ -97,6 +97,23 @@ def _atomic_write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def _validate_max_versions(value: object, where: str = "") -> int:
+    """Return ``value`` as the retention count, or raise ``ValueError``.
+
+    ``max_versions`` counts version files, so it must be a whole number of at
+    least 1 (issue #332 covers why there is no zero). Issue #1006: the ``< 1``
+    comparison alone let a bool through (``True`` silently meant "keep one"),
+    let a fractional value reach ``_prune``, where it became a slice index and
+    raised ``TypeError`` on the second save, after that version was written,
+    and turned a ``str`` or ``None`` into a bare ``TypeError``.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"max_versions must be an integer >= 1; got {value!r}{where}")
+    if value < 1:
+        raise ValueError(f"max_versions must be >= 1; got {value!r}{where}")
+    return value
+
+
 class BaselineStore:
     """File-backed, versioned baseline store keyed by (tenant, deployment)."""
 
@@ -107,9 +124,7 @@ class BaselineStore:
         # up with no history and no pointer while save() still reported success.
         # Retention has no meaningful zero (``latest.json`` is the pointer, so
         # "keep only the latest" is max_versions=1), so reject it at the door.
-        if max_versions < 1:
-            raise ValueError(f"max_versions must be >= 1; got {max_versions!r}")
-        self._max_versions = max_versions
+        self._max_versions = _validate_max_versions(max_versions)
 
     # --- paths ---------------------------------------------------------------
     def _scope_dir(self, tenant: str, deployment: str) -> Path:
@@ -157,10 +172,8 @@ class BaselineStore:
         # Checked before any file is touched (issue #332): a limit < 1 would
         # make _prune delete the version this call writes, so a failed save
         # must not leave a half-applied store behind either.
-        if limit < 1:
-            raise ValueError(
-                f"max_versions must be >= 1; got {limit!r} (passed to save())"
-            )
+        if max_versions is not None:
+            limit = _validate_max_versions(max_versions, where=" (passed to save())")
         # Validate before any filesystem effect: a bad id must not create the
         # versions dir, write a history entry, or flip the latest pointer.
         _validate_version_id(version)

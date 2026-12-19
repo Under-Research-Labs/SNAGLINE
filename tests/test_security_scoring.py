@@ -1,3 +1,6 @@
+import logging
+from decimal import Decimal
+
 import pytest
 
 from snagline.authorize import Policy, ToolRequest
@@ -186,3 +189,185 @@ def test_security_scoring_accepts_boundary_sensitivities():
     )
     assert res.score >= 70.0
     assert res.decision in ("ask", "deny")
+
+
+def test_security_scoring_rejects_bool_thresholds_and_sensitivities():
+    """Bool thresholds silently coerce to 0.0/1.0, misconfiguring the engine
+    (issue #983); reject them the same way config.validate_halt_timeout_s does."""
+    with pytest.raises(ValueError, match="not bool"):
+        SecurityScoringEngine(ask_threshold=True)
+    with pytest.raises(ValueError, match="not bool"):
+        SecurityScoringEngine(deny_threshold=False)
+    with pytest.raises(ValueError, match="not bool"):
+        SecurityScoringEngine(ask_threshold=False, deny_threshold=True)
+    with pytest.raises(ValueError, match="not bool"):
+        SecurityScoringEngine(unknown_tool_sensitivity=True)
+    with pytest.raises(ValueError, match="not bool"):
+        SecurityScoringEngine(tool_sensitivities={"bash": False})
+
+
+def _finding_impact(engine, severity):
+    res = engine.evaluate(
+        tool_name="Read",
+        findings=[{"rule_id": "rule_x", "severity": severity, "reason": "r"}],
+    )
+    finding = next(f for f in res.factors if f.name == "finding_rule_x")
+    assert res.score == 5.0 + finding.impact
+    return finding.impact
+
+
+def test_security_scoring_info_and_warning_severities():
+    """Issue #781: info and warning have their own rungs on the severity ladder."""
+    engine = SecurityScoringEngine()
+    assert _finding_impact(engine, "info") == 10.0
+    assert _finding_impact(engine, "warning") == 35.0
+    assert _finding_impact(engine, "WARNING") == 35.0
+
+
+def test_security_scoring_unknown_severity_logs_warning(caplog):
+    """Issue #781: an unknown severity keeps the 25.0 default but is logged."""
+    engine = SecurityScoringEngine()
+    with caplog.at_level(logging.WARNING, logger="snagline"):
+        assert _finding_impact(engine, "sev-bogus") == 25.0
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "sev-bogus" in warnings[0].getMessage()
+    assert "rule_x" in warnings[0].getMessage()
+
+
+def test_security_scoring_known_severity_does_not_warn(caplog):
+    engine = SecurityScoringEngine()
+    with caplog.at_level(logging.WARNING, logger="snagline"):
+        _finding_impact(engine, "medium")
+    assert not caplog.records
+
+
+def test_security_scoring_accepts_integer_thresholds():
+    """Issue #983: integer thresholds and sensitivities must be accepted."""
+    engine = SecurityScoringEngine(
+        ask_threshold=50,
+        deny_threshold=80,
+    )
+    assert engine.ask_threshold == 50.0
+    assert engine.deny_threshold == 80.0
+
+
+@pytest.mark.parametrize("bad", ["40", b"40", bytearray(b"40"), None, object(), 40j])
+def test_security_scoring_rejects_non_numeric_thresholds(bad):
+    """Issue #1008: a threshold typo used to raise TypeError from the chained
+    range comparison, so a caller's `except ValueError` guard missed it."""
+    with pytest.raises(ValueError, match="ask_threshold must be a number"):
+        SecurityScoringEngine(ask_threshold=bad)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="deny_threshold must be a number"):
+        SecurityScoringEngine(deny_threshold=bad)  # type: ignore[arg-type]
+
+
+def test_security_scoring_rejects_non_mapping_tool_sensitivities():
+    """Issue #1008: a bare string used to reach `.items()` and raise AttributeError."""
+    with pytest.raises(ValueError, match="tool_sensitivities must be a mapping"):
+        SecurityScoringEngine(tool_sensitivities="read")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="tool_sensitivities must be a mapping"):
+        SecurityScoringEngine(tool_sensitivities=[("bash", 50.0)])  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="tool_sensitivities must be a mapping"):
+        SecurityScoringEngine(tool_sensitivities=b"bash")  # type: ignore[arg-type]
+
+
+def test_security_scoring_numeric_thresholds_and_mappings_are_unchanged():
+    """Controls: numbers keep their old behaviour, including the range check,
+    and a real Mapping (not only a dict) still works."""
+    from types import MappingProxyType
+
+    engine = SecurityScoringEngine(
+        ask_threshold=40,
+        deny_threshold=75.5,
+        tool_sensitivities=MappingProxyType({"bash": 80}),
+    )
+    assert engine.ask_threshold == 40.0
+    assert engine.deny_threshold == 75.5
+    assert engine.tool_sensitivities["bash"] == 80.0
+
+    with pytest.raises(ValueError, match="Invalid thresholds"):
+        SecurityScoringEngine(ask_threshold=80.0, deny_threshold=40.0)
+    with pytest.raises(ValueError, match="Invalid thresholds"):
+        SecurityScoringEngine(ask_threshold=-5.0)
+
+
+def test_security_scoring_keeps_decimal_and_fraction_thresholds():
+    """Review of #1011: `numbers.Real` rejected Decimal, which worked before."""
+    from decimal import Decimal
+    from fractions import Fraction
+
+    engine = SecurityScoringEngine(
+        ask_threshold=Decimal("40"),  # type: ignore[arg-type]
+        deny_threshold=Fraction(151, 2),  # type: ignore[arg-type]
+    )
+    assert engine.ask_threshold == 40.0
+    assert engine.deny_threshold == 75.5
+    assert isinstance(engine.ask_threshold, float)
+    assert isinstance(engine.deny_threshold, float)
+
+
+def test_security_scoring_out_of_range_thresholds_raise_value_error():
+    """A threshold just above 100 must not round onto the boundary, and an int
+    too large for a float must raise ValueError, not OverflowError."""
+    from decimal import Decimal
+    from fractions import Fraction
+
+    just_above = Fraction(100 * 10**30 + 1, 10**30)
+    assert float(just_above) == 100.0
+    with pytest.raises(ValueError, match="Invalid thresholds"):
+        SecurityScoringEngine(deny_threshold=just_above)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Invalid thresholds"):
+        SecurityScoringEngine(deny_threshold=Decimal("100.0000000000000000001"))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="deny_threshold must be within"):
+        SecurityScoringEngine(deny_threshold=10**400)
+    with pytest.raises(ValueError, match="ask_threshold must be within"):
+        SecurityScoringEngine(ask_threshold=-(10**400))
+    for not_a_number in (float("nan"), Decimal("NaN")):
+        with pytest.raises(ValueError):
+            SecurityScoringEngine(ask_threshold=not_a_number)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", ["50", b"50", bytearray(b"50"), None, object()])
+def test_security_scoring_rejects_non_number_tool_sensitivity(bad):
+    """A string, bytes or None sensitivity is rejected, not coerced (#1014)."""
+    with pytest.raises(
+        ValueError, match=r"tool_sensitivities\['bash'\] must be a number"
+    ):
+        SecurityScoringEngine(tool_sensitivities={"bash": bad})
+
+
+@pytest.mark.parametrize("bad", ["25", b"25", None])
+def test_security_scoring_rejects_non_number_unknown_tool_sensitivity(bad):
+    with pytest.raises(ValueError, match="unknown_tool_sensitivity must be a number"):
+        SecurityScoringEngine(unknown_tool_sensitivity=bad)
+
+
+@pytest.mark.parametrize("bad_key", [1, None, b"bash", ("bash",)])
+def test_security_scoring_rejects_non_string_tool_names(bad_key):
+    """A non-str key raises ValueError, not AttributeError from .lower() (#1014)."""
+    with pytest.raises(ValueError, match="tool_sensitivities keys must be strings"):
+        SecurityScoringEngine(tool_sensitivities={bad_key: 50})
+
+
+def test_security_scoring_keeps_numeric_sensitivities_working():
+    engine = SecurityScoringEngine(
+        tool_sensitivities={
+            "bash": 50.0,
+            "read": Decimal("12.5"),  # type: ignore[dict-item]
+            "grep": 7,
+        },
+        unknown_tool_sensitivity=Decimal("30"),  # type: ignore[arg-type]
+    )
+
+    assert engine.tool_sensitivities["bash"] == 50.0
+    assert engine.tool_sensitivities["read"] == 12.5
+    assert engine.tool_sensitivities["grep"] == 7.0
+    assert engine.unknown_tool_sensitivity == 30.0
+
+
+def test_security_scoring_huge_int_sensitivity_is_out_of_range():
+    with pytest.raises(
+        ValueError, match=r"tool_sensitivities\['bash'\] must be within"
+    ):
+        SecurityScoringEngine(tool_sensitivities={"bash": 10**400})

@@ -22,8 +22,10 @@ base detectors' scores (``1 - prod(1 - score_i)``), which boosts confidence
 when multiple independent detectors agree. A real ML model can be slotted in
 via the ``model`` argument: a callable ``(List[float]) -> float`` that maps
 the per-detector scores to a combined score. Installing the ``ml`` extra and
-passing a fitted scikit-learn pipeline through ``model`` is the intended
-upgrade path; it is never imported here, so the zero-dep default holds.
+passing a callable that wraps a fitted scikit-learn pipeline through ``model``
+is the intended upgrade path (the pipeline object itself is not callable, so
+it is rejected at construction); scikit-learn is never imported here, so the
+zero-dep default holds.
 
 When ``Config.ml_ensemble_enabled`` is set, ``Monitor.default()`` wraps the
 base detectors in a single ``MLOrchestrator`` instead of exposing them
@@ -40,6 +42,7 @@ loop here therefore logs the fault once and moves on to the next detector.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -60,6 +63,20 @@ class MLOrchestrator:
         config: Config | None = None,
         model: Callable[[list[float]], float] | None = None,
     ) -> None:
+        # A bare string is a caller bug: list("xy") would store one character
+        # per component and every observe() would fail inside the fail-open
+        # isolation, leaving the ensemble permanently silent (issue #950).
+        # Reject it at construction naming the parameter.
+        if isinstance(detectors, (str, bytes)):
+            raise ValueError(
+                "detectors must be a list or tuple of detector instances, "
+                f"not a single {type(detectors).__name__}"
+            )
+        # A non-callable model (a path string, say) used to be stored raw and
+        # then raise from _combine on every event, which the per-slot fail-open
+        # swallowed once: the whole ensemble was silently dead (issue #1007).
+        if model is not None and not callable(model):
+            raise ValueError("model must be callable or None")
         self._base = list(detectors)
         self._cfg = config or Config()
         self._model = model
@@ -97,6 +114,9 @@ class MLOrchestrator:
         if not scores:
             return None
         combined = self._combine(scores)
+        # The injected combiner faulted: no risk, not a fake critical.
+        if combined is None:
+            return None
         if combined < self._cfg.ml_ensemble_score_threshold:
             return None
         return FailureRisk(
@@ -108,9 +128,37 @@ class MLOrchestrator:
             event.timestamp,
         )
 
-    def _combine(self, scores: list[float]) -> float:
+    def _combine(self, scores: list[float]) -> float | None:
+        """The combined score, or None when the injected model faulted.
+
+        A fitted pipeline returns NaN for an all-NaN or unseen-category row,
+        and ``min(1.0, nan)`` keeps 1.0, so a non-finite score used to become a
+        critical alert out of a base score of 0.1 (issue #1007).
+        """
         if self._model is not None:
-            return float(self._model(scores))
+            try:
+                combined = self._model(scores)
+            except Exception:
+                self._log_fault_once(self, "model")
+                return None
+            # A score is a number. float() would read True as 1.0 (a critical
+            # risk) and "0.9" as 0.9; numpy.bool_ is not a bool subclass, so it
+            # is recognised by its type name rather than by importing numpy.
+            if isinstance(combined, (bool, str, bytes, bytearray)) or type(
+                combined
+            ).__name__ in ("bool_", "bool"):
+                self._log_fault_once(self, "model")
+                return None
+            try:
+                value = float(combined)
+            except (TypeError, ValueError, OverflowError):
+                # OverflowError: an int too large for a float
+                self._log_fault_once(self, "model")
+                return None
+            if not math.isfinite(value):
+                self._log_fault_once(self, "model")
+                return None
+            return value
         return self._noisy_or(scores)
 
     @staticmethod

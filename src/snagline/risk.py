@@ -22,8 +22,9 @@ Slack) from becoming accidental data-exfiltration paths (project.md §11).
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, get_args
 
 TriggerType = Literal[
     "loop",
@@ -61,10 +62,24 @@ TriggerType = Literal[
     "side_effect_duplicate",
 ]
 
+# Runtime mirror of the TriggerType literal, derived from it so the built-in
+# set is defined exactly once (issue #908). Custom detectors may also emit
+# their own trigger names, provided they use the same lowercase snake_case
+# shape as the built-ins.
+_TRIGGER_VALUES = frozenset(get_args(TriggerType))
+_TRIGGER_NAME_RE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
+
 # Severity ordering is informational only; sinks decide what to do with it.
 SEVERITY_CRITICAL = "critical"
 SEVERITY_WARNING = "warning"
 SEVERITY_INFO = "info"
+
+
+def _is_valid_trigger_name(value: object) -> bool:
+    """Return True for a built-in or well-formed custom trigger name."""
+    return isinstance(value, str) and (
+        value in _TRIGGER_VALUES or _TRIGGER_NAME_RE.fullmatch(value) is not None
+    )
 
 
 def _is_finite_number(value: object) -> bool:
@@ -115,12 +130,84 @@ class FailureRisk:
     superseded_by: tuple[TriggerType, ...] = ()
 
     def __post_init__(self) -> None:
+        # Identity fields: sinks, monitors and snapshots group on these
+        # (issue #922). A non-string or empty ID must not pass silently.
+        if not isinstance(self.episode_id, str) or not self.episode_id:
+            raise ValueError("episode_id must be a non-empty string")
+        if not isinstance(self.step_id, str) or not self.step_id:
+            raise ValueError("step_id must be a non-empty string")
         if not _is_finite_number(self.score) or not (0.0 <= self.score <= 1.0):
             raise ValueError("score must be a finite number in [0.0, 1.0]")
         if not _is_finite_number(self.timestamp):
             raise ValueError("timestamp must be a finite number")
+        if not isinstance(self.detail, str):
+            raise ValueError("detail must be a string")
+        # Trigger names are public API mapped by string downstream, so a
+        # malformed value would silently misroute the alert in sink payloads
+        # (issue #908). Built-in names and well-formed custom detector names
+        # are accepted; non-string, empty, miscased, padded, or punctuated
+        # values are rejected for the trigger itself and for
+        # supersedes / superseded_by elements.
+        if not _is_valid_trigger_name(self.trigger):
+            raise ValueError(
+                f"invalid trigger {self.trigger!r}; must be a built-in "
+                "trigger or a lowercase snake_case custom trigger name"
+            )
+        for field_name, values in (
+            ("supersedes", self.supersedes),
+            ("superseded_by", self.superseded_by),
+        ):
+            # A bare string is a caller bug: ``tuple("loop")`` would explode
+            # it into one-character trigger names that each pass the name
+            # check below but match nothing downstream (issue #947). Reject
+            # it before normalization so the failure is loud and names the
+            # parameter.
+            if isinstance(values, (str, bytes)):
+                raise ValueError(
+                    f"{field_name} must be a list or tuple of trigger names, "
+                    f"not a single {type(values).__name__}"
+                )
+            # Store an immutable copy so mutating a caller-owned list after
+            # construction cannot bypass validation.
+            normalized = tuple(values)
+            object.__setattr__(self, field_name, normalized)
+            for value in normalized:
+                if not _is_valid_trigger_name(value):
+                    raise ValueError(
+                        f"invalid {field_name} trigger {value!r}; must be a "
+                        "built-in trigger or a lowercase snake_case custom "
+                        "trigger name"
+                    )
+        # superseded_step_ids keys step identity downstream (retiring
+        # superseded steps in monitors and sinks); a bare string stored
+        # as-is would iterate character-by-character wherever consumers
+        # treat it as a sequence of ids, and a non-string element would
+        # silently key nothing (issue #946). Normalize to an immutable
+        # tuple like the trigger fields and require string elements.
+        if isinstance(self.superseded_step_ids, (str, bytes)):
+            raise ValueError(
+                "superseded_step_ids must be a tuple or list of step id "
+                f"strings, not {type(self.superseded_step_ids).__name__}"
+            )
+        normalized_ids = tuple(self.superseded_step_ids)
+        object.__setattr__(self, "superseded_step_ids", normalized_ids)
+        for step_id in normalized_ids:
+            if not isinstance(step_id, str):
+                raise ValueError(
+                    f"invalid superseded_step_ids element {step_id!r}; "
+                    "step ids must be strings"
+                )
         # Derive a routing hint from the score only when the caller left
         # severity unset. A caller that passes `severity=` explicitly keeps
         # that value -- all three legal values, warning included.
-        if not self.severity:
+        if self.severity == "":
             object.__setattr__(self, "severity", severity_from_score(self.score))
+        # Anything else is stored verbatim today and flows into sink payloads
+        # and min_severity routing as if it were meaningful (issue #901). The
+        # field's contract is "unset, or one of the three legal values", so
+        # reject the rest at construction like score and timestamp are.
+        if self.severity not in (SEVERITY_INFO, SEVERITY_WARNING, SEVERITY_CRITICAL):
+            raise ValueError(
+                f"invalid severity {self.severity!r}; must be one of "
+                f"{sorted((SEVERITY_INFO, SEVERITY_WARNING, SEVERITY_CRITICAL))}"
+            )

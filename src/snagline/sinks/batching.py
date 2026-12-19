@@ -28,7 +28,8 @@ wakes the flusher immediately rather than delivering on the caller's thread --
 
 Fail-open: a delivery error is swallowed (never blocks ingest or the queue).
 ``close()`` drains the queue before returning, so a clean shutdown inside one
-``flush_interval`` of a detection still delivers the alert.
+``flush_interval`` of a detection still delivers the alert. Once shutdown starts,
+``emit`` raises ``RuntimeError`` rather than accepting work it cannot guarantee to deliver.
 """
 
 from __future__ import annotations
@@ -55,10 +56,44 @@ class BatchingSink:
         flush_interval: float = 5.0,
         max_per_second: float | None = None,
     ) -> None:
+        # The wrapper exists to deliver alerts through the wrapped sink; with
+        # none, emit() can only queue risks whose flush thread then dies on
+        # None.emit inside its fail-open suppress, so every alert is silently
+        # dropped forever with no error at the call site. A missing wrapped
+        # sink is a setup-time configuration error of the same kind #805 fixed
+        # for timeouts, so it fails loudly once here, ahead of all other
+        # setup (issue #916); any real AlertSink keeps working exactly as
+        # today, and runtime fail-open for genuine emit-time errors is
+        # unchanged.
+        if sink is None:
+            raise ValueError(
+                "sink is required: BatchingSink needs an AlertSink to batch "
+                "deliveries to; got None"
+            )
+        if not callable(getattr(sink, "emit", None)):
+            raise ValueError(
+                f"sink must provide a callable emit method; got {type(sink).__name__}"
+            )
         self._sink = sink
+        # ``max_batch`` bounds the queue between interval ticks, so the clamp
+        # below only guards the size of a *valid* request. A ``bool`` or
+        # fractional value is not a valid request: ``True`` folds to a batch
+        # size of 1 (one delivery per tick -- the batching the caller asked
+        # for is silently gone) and ``2.5`` can never be reached by a queue
+        # length (``len()`` is an ``int``), so the threshold would only fire
+        # on the interval and the bound the caller asked for is silently
+        # gone too. Every other integer knob in the detectors and sinks
+        # (``LoopDetector``, ``ErrorCascadeDetector``, ...) rejects these
+        # explicitly, so reject here ahead of the clamp rather than storing
+        # them -- a fractional threshold is a caller bug that should fail at
+        # construction, while ``max_batch=0`` or negative stays the clamp's
+        # to answer, exactly as today (issue #915).
+        if isinstance(max_batch, bool) or not isinstance(max_batch, int):
+            raise ValueError(f"max_batch must be an integer; got {max_batch!r}")
         self._max_batch = max(1, max_batch)
         if (
             isinstance(flush_interval, bool)
+            or not isinstance(flush_interval, (int, float))
             or not _finite_float(flush_interval)
             or flush_interval <= 0.0
         ):
@@ -90,6 +125,7 @@ class BatchingSink:
         self._flush_interval = flush_interval
         if max_per_second is not None and (
             isinstance(max_per_second, bool)
+            or not isinstance(max_per_second, (int, float))
             or not _finite_float(max_per_second)
             or max_per_second <= 0.0
         ):
@@ -136,6 +172,8 @@ class BatchingSink:
     def emit(self, risk: FailureRisk) -> None:
         # Non-blocking enqueue; the background thread does the actual delivery.
         with self._lock:
+            if self._stop.is_set():
+                raise RuntimeError("BatchingSink is closed")
             self._queue.append(risk)
             full = len(self._queue) >= self._max_batch
         if full:
@@ -188,12 +226,12 @@ class BatchingSink:
 
     def close(self) -> None:
         """Stop the flusher and deliver whatever is still queued."""
-        self._stop.set()
+        with self._lock:
+            self._stop.set()
         self._wake.set()  # unblock the interval wait so the drain happens now
         self._thread.join(timeout=self._flush_interval + 1.0)
         if not self._thread.is_alive():
-            # The flusher drained and exited: pick up anything enqueued after
-            # its final pass. ``_flush`` is a no-op on an empty queue.
+            # The flusher drained and exited. ``_flush`` is a no-op on an empty queue.
             self._flush()
             return
         # The flusher is still inside ``_deliver`` -- the wrapped sink is hung

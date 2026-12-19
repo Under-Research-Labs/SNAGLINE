@@ -279,6 +279,47 @@ def test_fit_rejects_dimension_changes():
 # Detector: both-sided behavior (fires on sustained drift / silent on healthy)
 
 
+@pytest.mark.parametrize("embedder", ["not-callable", 0])
+def test_non_callable_embedder_is_rejected_at_construction(embedder: Any) -> None:
+    with pytest.raises(ValueError, match="embedder"):
+        SemanticGoalDriftDetector(_profile([1.0, 0.0]), embedder=embedder)
+
+
+@pytest.mark.parametrize("loader", ["all-MiniLM-L6-v2", 0, object()])
+def test_non_callable_model_loader_is_rejected_at_construction(loader: Any) -> None:
+    # Issue #1009: a string model name was accepted, then latched the detector
+    # inert on the first observe() with a warning that read as an environmental
+    # problem rather than the caller bug it was.
+    with pytest.raises(ValueError, match="model_loader must be callable or None"):
+        SemanticGoalDriftDetector(_profile([1.0, 0.0]), model_loader=loader)
+
+
+def test_falsy_callable_model_loader_is_kept() -> None:
+    # Review of #1012: ``model_loader or default`` replaced a callable object
+    # that happens to be falsy with the sentence-transformers default.
+    class EmptyRegistryLoader:
+        def __len__(self) -> int:
+            return 0
+
+        def __call__(self) -> None:
+            return None
+
+    loader = EmptyRegistryLoader()
+    assert not loader
+    det = SemanticGoalDriftDetector(_profile([1.0, 0.0]), model_loader=loader)
+    assert det._model_loader is loader
+
+
+def test_callable_and_default_model_loaders_still_work() -> None:
+    # Controls: an injected loader stays untouched, and None keeps the lazy
+    # sentence-transformers default (so a missing extra still fails at run time).
+    loader = lambda: None  # noqa: E731
+    det = SemanticGoalDriftDetector(_profile([1.0, 0.0]), model_loader=loader)
+    assert det._model_loader is loader
+    default = SemanticGoalDriftDetector(_profile([1.0, 0.0]))
+    assert callable(default._model_loader)
+
+
 def test_sustained_drift_fires_exact_goal_drift_trigger():
     det = _detector(_semantic_baseline(), semantic_drift_min_samples=10)
     episode = "live"

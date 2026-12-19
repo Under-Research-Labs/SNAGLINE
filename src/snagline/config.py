@@ -239,9 +239,16 @@ def _validated_horizon(cfg: Config) -> None:
         )
     if not cfg.max_window >= 1:
         raise ValueError(f"max_window must be >= 1; got {cfg.max_window!r}")
-    if not cfg.cusum_refit_every >= 0:
+    # Reject bool and non-integer types, like the neighbouring count validators
+    # (issue #985): ``True >= 0`` is true, so a bool used to pass and silently
+    # turned the refit cadence into every 1 sample.
+    if (
+        isinstance(cfg.cusum_refit_every, bool)
+        or not isinstance(cfg.cusum_refit_every, int)
+        or not cfg.cusum_refit_every >= 0
+    ):
         raise ValueError(
-            f"cusum_refit_every must be >= 0 (0 disables refits); "
+            f"cusum_refit_every must be an integer >= 0 (0 disables refits); "
             f"got {cfg.cusum_refit_every!r}"
         )
 
@@ -295,11 +302,7 @@ def _validated_enforcement(cfg: Config) -> None:
     # Risk scores live in [0, 1]; a threshold outside that range would silently
     # disable or permanently enable halting. Unconditional, like the existing
     # check in _configure_policy -- the range does not depend on the policy.
-    if not 0.0 <= float(cfg.min_severity_for_halt) <= 1.0:
-        raise ValueError(
-            "min_severity_for_halt must be within [0, 1]; got "
-            f"{cfg.min_severity_for_halt!r}"
-        )
+    validate_min_severity(cfg.min_severity_for_halt)
     # A non-positive, non-finite, or bool timeout has no meaningful reading
     # under any policy: it is a budget for a network round-trip, not a toggle.
     # Checking it here makes Config and Monitor._configure_policy agree and
@@ -358,6 +361,20 @@ def validate_halt_timeout_s(value: float) -> None:
         raise ValueError(f"halt_timeout_s must be positive and finite; got {value!r}")
 
 
+def validate_min_severity(value: float) -> None:
+    """Validate ``min_severity_for_halt`` is a real number in [0, 1] (issue #919)."""
+    # Reject non-numeric types (including numeric strings and bools) like
+    # validate_halt_timeout_s does: the stored value must be the number that
+    # was validated, or a string accepted here would raise TypeError at the
+    # first halt decision inside the fail-open path.
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0.0 <= value <= 1.0
+    ):
+        raise ValueError(f"min_severity_for_halt must be within [0, 1]; got {value!r}")
+
+
 def validate_policy(value: str) -> str:
     """Normalize and validate a ``policy`` value; raise when invalid.
 
@@ -377,6 +394,35 @@ def _validated_max_live_episodes(cfg: Config) -> None:
     if not cfg.max_live_episodes >= 1:
         raise ValueError(
             f"max_live_episodes must be >= 1; got {cfg.max_live_episodes!r}"
+        )
+
+
+def _validated_episode_ttl(cfg: Config) -> None:
+    """Validate the sidecar episode TTL (issue #984); raise when invalid.
+
+    ``None`` and ``0`` disable the gauge expiry and stay valid. A bool is a
+    subclass of ``int`` (``float(True)`` is ``1.0``), so it must be rejected
+    before any numeric comparison. Non-numbers, NaN, infinities, and negatives
+    are configuration errors: the sidecar would otherwise coerce them into a
+    surprising TTL or silently disable expiry.
+    """
+    value = cfg.episode_ttl_seconds
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(
+            "episode_ttl_seconds must be None, 0, or a non-negative finite "
+            f"number (None or 0 disables); got {value!r}"
+        )
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(
+            "episode_ttl_seconds must be None, 0, or a non-negative finite "
+            f"number (None or 0 disables); got {value!r}"
+        )
+    if value < 0:
+        raise ValueError(
+            "episode_ttl_seconds must be None, 0, or a non-negative finite "
+            f"number (None or 0 disables); got {value!r}"
         )
 
 
@@ -537,6 +583,43 @@ def _validated_window_thresholds(cfg: Config) -> None:
                 f"got {cfg.cascade_error_threshold!r}. The density rule needs that "
                 f"many flagged steps inside a window of {cascade_limit}, which can "
                 "never hold, so the detector would never fire on any input"
+            )
+    # Issue #986: both period knobs are range bounds for ``_minimal_period``,
+    # and ``LoopDetector`` clamps each end up to 1 before the scan. A 0, a
+    # negative, or a bool therefore never reaches the detector as written: it
+    # silently becomes a period-1 scan, not the band the operator configured.
+    # Check the type and floor ahead of the window-fit comparisons below, which
+    # assume a real integer period.
+    #
+    # A bool is never a period, whether or not the scan is on: keeping it out of
+    # the generic numeric-bool guard above must not make ``True`` storable here.
+    # The range floor still only applies while cycle mode is enabled, so a
+    # disabled scan keeps whatever integer the operator set.
+    for name in ("loop_cycle_min_period", "loop_cycle_max_period"):
+        value = getattr(cfg, name)
+        if isinstance(value, bool):
+            raise ValueError(
+                f"{name} must be an integer >= 1; got {value!r}. The period "
+                "band indexes step history, so the detector coerces anything "
+                "below 1 up to 1 and the configured value never takes effect"
+            )
+    if cfg.loop_cycle_enabled:
+        for name in ("loop_cycle_min_period", "loop_cycle_max_period"):
+            value = getattr(cfg, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(
+                    f"{name} must be an integer >= 1; got {value!r}. The period "
+                    "band indexes step history, so the detector coerces anything "
+                    "below 1 up to 1 and the configured value never takes effect"
+                )
+        if cfg.loop_cycle_min_period > cfg.loop_cycle_max_period:
+            raise ValueError(
+                "loop_cycle_min_period must be <= loop_cycle_max_period; got "
+                f"{cfg.loop_cycle_min_period!r} > "
+                f"{cfg.loop_cycle_max_period!r}. LoopDetector raises its "
+                "effective maximum to the minimum, so an inverted band would "
+                "scan periods above the configured maximum instead of running "
+                "the band the operator wrote"
             )
     # Cycle mode is off by default; its window only has to be reachable when
     # the scan is actually enabled.
@@ -838,6 +921,44 @@ def _validated_cusum_slack(cfg: Config) -> None:
             )
 
 
+def _validate_no_bool_numeric_fields(cfg: Config) -> None:
+    """Reject bool values assigned to numeric fields, before other validation.
+
+    ``bool`` is an ``int`` subclass, so every comparison-based knob validator
+    (`value >= 0`, `0.0 <= value <= 1.0`, ...) accepts `True`/`False` and
+    stores it raw: a bool threshold then folds to 1.0/0.0 in detector math
+    instead of failing loudly. Fields annotated `bool` are legitimate bool
+    knobs and are skipped; every field whose annotation includes `int` or
+    `float` (directly or in a union) must hold a genuine number.
+    """
+    hints = get_type_hints(type(cfg))
+    # Fields with dedicated validators that already reject bools with their
+    # own messages (pinned by tests/test_enforcement_policy.py).
+    _dedicated = frozenset(
+        {
+            "halt_timeout_s",
+            "min_severity_for_halt",
+            "loop_cycle_min_period",
+            "loop_cycle_max_period",
+        }
+    )
+    for dataclass_field in fields(cfg):
+        if dataclass_field.name in _dedicated:
+            continue
+        if not isinstance(getattr(cfg, dataclass_field.name), bool):
+            continue
+        hint = hints.get(dataclass_field.name)
+        args = get_args(hint) if hint is not None else ()
+        candidates = args if args else (hint,)
+        if bool in candidates:
+            continue
+        if int in candidates or float in candidates:
+            raise ValueError(
+                f"{dataclass_field.name} must be a number, not bool; "
+                f"got {getattr(cfg, dataclass_field.name)!r}"
+            )
+
+
 @dataclass
 class Config:
     # Loop detector
@@ -1130,6 +1251,7 @@ class Config:
     episode_ttl_seconds: float | None = None
 
     def __post_init__(self) -> None:
+        _validate_no_bool_numeric_fields(self)
         # Issue #119: invalid closed-set values are configuration errors and
         # must fail loudly here instead of being silently ignored downstream.
         self.log_format = _validated_log_format(self.log_format)
@@ -1147,6 +1269,9 @@ class Config:
         # policy, so they are checked unconditionally; the defaults are valid.
         _validated_enforcement(self)
         _validated_max_live_episodes(self)
+        # Issue #984: None and 0 disable the sidecar episode TTL. Negatives,
+        # bools, and non-finite values used to be stored and then misread.
+        _validated_episode_ttl(self)
         # Issue #322: thresholds the detectors divide by; 0 raises
         # ZeroDivisionError at ingest time and fail-open then silently disables
         # the detector for the rest of the run.
@@ -1361,6 +1486,9 @@ class Config:
         # Monitor._configure_policy and traceback after the serve banner.
         _validated_enforcement(cfg)
         _validated_max_live_episodes(cfg)
+        # setattr bypasses __post_init__, so re-check the episode TTL after
+        # env/file layering (issue #984).
+        _validated_episode_ttl(cfg)
         # Same re-validation for the divisor thresholds set from env/file
         # (issue #322): SNAGLINE_LOOP_REPEAT_THRESHOLD=0 must abort startup
         # with a clear error, not ZeroDivisionError inside the detector.

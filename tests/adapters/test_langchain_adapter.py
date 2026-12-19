@@ -124,6 +124,134 @@ def test_agent_action_and_finish_emit_plan_steps() -> None:
     assert mon.events[0].tool_name == "lookup"
 
 
+def test_agent_action_keeps_business_id_arguments_in_signature() -> None:
+    # Issue #1003: tool-input keys named id/run_id/runId are business data,
+    # not framework metadata. Stripping them collapsed
+    # fetch_record(id="record-0") and fetch_record(id="record-1") into one
+    # plan-step signature and raised a false loop risk. Same run_id for all
+    # three actions so only the business id varies.
+    mon = _monitor()
+    h = SnaglineCallbackHandler(mon, "ep1")
+    for i in range(3):
+        h.on_agent_action(
+            type(
+                "A",
+                (),
+                {"tool": "fetch_record", "tool_input": {"id": f"record-{i}"}},
+            )(),
+            run_id="r1",
+        )
+    signatures = [e.action_signature for e in mon.events]
+    assert len(set(signatures)) == 3
+
+
+def test_agent_action_normalizes_nested_framework_envelope_ids() -> None:
+    # Issue #1003 review: with keys preserved, a nested framework envelope
+    # (a mapping with an id plus envelope markers like content/type) must
+    # still have its generated ids normalized, or repeated logical actions
+    # would stop matching and loop detection would miss them.
+    mon = _monitor()
+    h = SnaglineCallbackHandler(mon, "ep1")
+    for i in range(3):
+        h.on_agent_action(
+            type(
+                "A",
+                (),
+                {
+                    "tool": "fetch_record",
+                    "tool_input": {
+                        "id": "record-0",
+                        "message": {
+                            "id": f"generated-{i}",
+                            "type": "human",
+                            "content": "same logical payload",
+                            "additional_kwargs": {},
+                        },
+                    },
+                },
+            )(),
+            run_id="r1",
+        )
+    signatures = [e.action_signature for e in mon.events]
+    assert len(set(signatures)) == 1
+
+
+def test_agent_action_keeps_business_ids_named_like_generic_keys() -> None:
+    # Issue #1003 review follow-ups: an ordinary tool argument named "type" is
+    # business data, not a framework marker, whatever its value looks like -
+    # including a role-like "human". Treating either as an envelope stripped
+    # the id and collapsed every record read into one plan signature.
+    for record_kind in ("invoice", "human"):
+        mon = _monitor()
+        h = SnaglineCallbackHandler(mon, "ep1")
+        for i in range(3):
+            h.on_agent_action(
+                type(
+                    "A",
+                    (),
+                    {
+                        "tool": "fetch_record",
+                        "tool_input": {"id": f"record-{i}", "type": record_kind},
+                    },
+                )(),
+                run_id="r1",
+            )
+        signatures = [e.action_signature for e in mon.events]
+        assert len(set(signatures)) == 3, record_kind
+
+
+def test_envelope_boundary_is_framework_specific() -> None:
+    from snagline.events import stable_signature_text
+
+    # Business mappings keep their identifiers whatever their keys and values
+    # look like, including generic keys and role-like values.
+    for payload in ({"type": "invoice"}, {"type": "human"}, {}):
+        assert stable_signature_text(
+            {"id": "record-0", **payload}, preserve_keys=True
+        ) != stable_signature_text({"id": "record-1", **payload}, preserve_keys=True)
+    # A real framework message dump carries structural keys no business
+    # payload has, and its generated ids stay volatile.
+    extras: tuple[dict[str, Any], ...] = (
+        {"additional_kwargs": {}},
+        {"tool_calls": []},
+    )
+    for extra in extras:
+        assert stable_signature_text(
+            {"id": "gen-0", "type": "human", "content": "same", **extra},
+            preserve_keys=True,
+        ) == stable_signature_text(
+            {"id": "gen-1", "type": "human", "content": "same", **extra},
+            preserve_keys=True,
+        )
+
+
+def test_tool_start_inputs_fallback_preserves_business_id_keys() -> None:
+    # When LangChain hands no input string, the inputs mapping is the
+    # signature source; business ids in it must stay distinct (issue #1003).
+    signatures: list[str] = []
+    for i in range(2):
+        mon = _monitor()
+        h = SnaglineCallbackHandler(mon, "ep1")
+        h.on_tool_start(
+            {"name": "fetch_record"}, "", inputs={"id": f"record-{i}"}, run_id="r1"
+        )
+        h.on_tool_end("ok", run_id="r1")
+        signatures.extend(e.action_signature for e in mon.events)
+    assert signatures[0] != signatures[1]
+
+
+def test_stable_signature_text_still_strips_framework_ids_by_default() -> None:
+    # Issue #853 must keep working: message-envelope ids stay volatile.
+    from snagline.events import stable_signature_text
+
+    assert stable_signature_text({"id": "run-1", "content": "hi"}) == (
+        stable_signature_text({"id": "run-2", "content": "hi"})
+    )
+    assert stable_signature_text(
+        {"id": "record-0"}, preserve_keys=True
+    ) != stable_signature_text({"id": "record-1"}, preserve_keys=True)
+
+
 def test_chat_model_start_signature_ignores_message_ids() -> None:
     # Issue #853: identical prompts with different per-message ids (the
     # langchain-core 1.9 repr shape) must keep one signature so the loop
@@ -223,6 +351,32 @@ def test_llm_end_sums_usage_metadata_across_generations() -> None:
     )
     e = mon.events[-1]
     assert e.tokens_in == 10 and e.tokens_out == 3
+
+
+def test_llm_end_ignores_boolean_usage_metadata_counts() -> None:
+    mon = _monitor()
+    h = SnaglineCallbackHandler(mon, "ep1")
+    h.on_llm_start({"name": "chat"}, [["user", "hi"]], run_id="r-bool")
+    h.on_llm_end(
+        _StubLLMResult(
+            generations=[
+                [
+                    _StubGeneration(
+                        _StubMessage({"input_tokens": True, "output_tokens": 7})
+                    ),
+                    _StubGeneration(
+                        _StubMessage({"input_tokens": 3, "output_tokens": False})
+                    ),
+                ]
+            ],
+            llm_output=None,
+        ),
+        run_id="r-bool",
+    )
+
+    event = mon.events[-1]
+    assert event.tokens_in == 3
+    assert event.tokens_out == 7
 
 
 def test_llm_end_prefers_legacy_llm_output_when_both_present() -> None:

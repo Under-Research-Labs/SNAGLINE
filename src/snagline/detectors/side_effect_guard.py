@@ -53,6 +53,7 @@ The trigger string is API: CONTINUUM's policy table maps
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from snagline.config import Config
@@ -78,11 +79,32 @@ class SideEffectGuardDetector:
         config: Config | None = None,
     ) -> None:
         cfg = config or Config()
+        # Config validates its own fields; explicit kwargs skip that check, so
+        # guard the type here (issue #920). A bool or fractional repeat
+        # allowance is stored verbatim and compared as if it were an integer,
+        # so True silently allows one repeat and 1.5 half-allows one.
+        if allowed_repeats is not None and (
+            isinstance(allowed_repeats, bool) or not isinstance(allowed_repeats, int)
+        ):
+            raise ValueError(
+                f"allowed_repeats must be an integer, got {allowed_repeats!r}"
+            )
         self.allowed_repeats = (
             allowed_repeats
             if allowed_repeats is not None
             else cfg.side_effect_allowed_repeats
         )
+        # The score range check below passes bools (True is 1) and raises a
+        # bare TypeError on strings, so guard the type here like the other
+        # numeric knobs: a bool or non-finite score would otherwise be stored
+        # raw, and FailureRisk construction would reject it later at fire
+        # time, after the occurrence was already counted.
+        if score is not None and (
+            isinstance(score, bool)
+            or not isinstance(score, (int, float))
+            or not math.isfinite(score)
+        ):
+            raise ValueError(f"score must be a finite number, got {score!r}")
         self.score = score if score is not None else cfg.side_effect_score
         if self.allowed_repeats < 1:
             raise ValueError("allowed_repeats must be >= 1")

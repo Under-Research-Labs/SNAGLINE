@@ -1,32 +1,71 @@
 name: Auto Merge
 
+# Migrated from pull_request_target to workflow_run. The record phase
+# (PR Bot Record) captures the payload; this workflow enables auto-merge
+# with write access in the base repository context.
+
 on:
-  pull_request_target:
-    types: [opened, reopened]
+  workflow_run:
+    workflows: ["PR Bot Record"]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+  contents: write
 
 jobs:
   enable-auto-merge:
+    if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-      contents: write
     steps:
+      - name: Download recorded pull_request payload
+        uses: actions/download-artifact@v8
+        with:
+          name: pr-bot-payload
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Enable auto-merge (squash)
         uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          WF_PULL_REQUESTS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
         with:
           script: |
+            const fs = require('fs');
             const { owner, repo } = context.repo;
-            const prNumber = context.payload.pull_request.number;
+            const eventPayload = JSON.parse(fs.readFileSync('payload.json', 'utf8'));
+
+            const action = eventPayload.action;
+            if (action !== 'opened' && action !== 'reopened') return;
+
+            const prNumber = eventPayload.pull_request.number;
+
+            const wfPRs = JSON.parse(process.env.WF_PULL_REQUESTS || '[]');
+            if (wfPRs.length > 0 && !wfPRs.some(p => p.number === prNumber)) {
+              core.warning(`PR #${prNumber} from artifact not associated with this workflow_run`);
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: prNumber,
+            });
+
+            if (pr.head.sha !== process.env.EXPECTED_SHA) {
+              core.warning(`SHA mismatch: PR #${prNumber} HEAD ${pr.head.sha} != workflow_run HEAD ${process.env.EXPECTED_SHA}`);
+              return;
+            }
+
             try {
               await github.rest.pulls.enableAutoMerge({
                 owner,
                 repo,
-                pull_number: prNumber,
+                pull_number: pr.number,
                 merge_method: "squash",
               });
-              console.log(`Auto-merge enabled for PR #${prNumber}`);
+              console.log(`Auto-merge enabled for PR #${pr.number}`);
             } catch (error) {
-              // Auto-merge can fail if requirements are already satisfied or
-              // if the PR is not mergeable; log and continue without failing.
-              console.log(`Could not enable auto-merge for PR #${prNumber}: ${error.message}`);
+              console.log(`Could not enable auto-merge for PR #${pr.number}: ${error.message}`);
             }

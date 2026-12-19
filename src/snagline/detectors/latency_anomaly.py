@@ -288,6 +288,20 @@ class LatencyAnomalyDetector:
         cfg = config or Config()
         self.k = k if k is not None else cfg.cusum_k
         self.h = h if h is not None else cfg.cusum_h
+        # A sample-count floor below 1 freezes the CUSUM baseline immediately:
+        # the warm-up gate stops learning once the count reaches it, so 0
+        # freezes on the first sample and a negative value freezes with no
+        # samples at all -- a caller typo that silently changes detector
+        # behaviour (issue #954). Config validates its own field; explicit
+        # kwargs skip that check, hence the duplicate guard here.
+        if min_samples is not None and (
+            isinstance(min_samples, bool)
+            or not isinstance(min_samples, int)
+            or min_samples < 1
+        ):
+            raise ValueError(
+                f"min_samples must be an integer >= 1; got {min_samples!r}"
+            )
         self.min_samples = (
             min_samples if min_samples is not None else cfg.cusum_min_samples
         )
@@ -301,6 +315,27 @@ class LatencyAnomalyDetector:
             if sigma_floor_rel is not None
             else cfg.cusum_sigma_floor_rel
         )
+        # The floors bound the warm-up standard deviation. Explicit kwargs
+        # skip Config validation: a bool folds to 1.0/0.0 in the math, a
+        # negative floor corrupts the scoring baseline, and a NaN floor
+        # propagates into every CUSUM comparison and silently disables the
+        # detector (issue #948).
+        for floor_name, floor in (
+            ("sigma_floor_abs", self.sigma_floor_abs),
+            ("sigma_floor_rel", self.sigma_floor_rel),
+        ):
+            if (
+                isinstance(floor, bool)
+                or not isinstance(floor, (int, float))
+                or not math.isfinite(floor)
+                or floor < 0
+            ):
+                raise ValueError(
+                    f"{floor_name} must be >= 0 and finite; got {floor!r}. "
+                    "The floor bounds the warm-up standard deviation, so a "
+                    "negative value corrupts every later score and a "
+                    "non-finite one silently disables the detector"
+                )
         # Healthy reference for calibrated starts (issue #101). Aggregate
         # per-tool stats only; no content is retained or consulted.
         self._baseline = baseline
@@ -337,8 +372,15 @@ class LatencyAnomalyDetector:
         # to catch (issue #350). Inf is the mirror image: cusum becomes Inf and
         # the detector alarms on every step. Drop the sample like a missing
         # one, so warm-up is not satisfied by garbage either.
+        # StepEvent does no runtime type checking, so a JSON-sourced "120" can
+        # arrive here; math.isfinite raises TypeError on it. The isinstance
+        # test must run first. bool is an int subclass and stays accepted.
         latency = event.latency_ms
-        if not math.isfinite(latency) or latency < 0:
+        if (
+            not isinstance(latency, (int, float))
+            or not math.isfinite(latency)
+            or latency < 0
+        ):
             logger.debug(
                 "snagline: latency_anomaly ignoring unusable latency_ms %r", latency
             )

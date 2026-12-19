@@ -1,12 +1,15 @@
 import json
+import logging
 import sys
 from pathlib import Path
 
 import pytest
 
 from snagline.authorize import ToolRequest
+from snagline.path_security import PathSecurityConfig
 from snagline.security_policy import (
     PolicyValidationError,
+    SecurityPolicySchema,
     compile_policy,
     load_security_policy,
     validate_policy_dict,
@@ -30,13 +33,14 @@ def test_valid_security_policy_schema():
                 "ask_tools": [],
             }
         },
-        "detector_settings": {"max_samples": 500},
+        "detector_settings": {},
     }
     schema = validate_policy_dict(raw)
     assert schema.name == "prod_guard"
     assert schema.profile == "fail_closed"
     assert schema.default_decision == "deny"
     assert schema.allowed_tools == ["Read", "Grep"]
+    assert schema.detector_settings == {}
     assert "researcher" in schema.agent_rules
 
 
@@ -48,6 +52,53 @@ def test_reject_unknown_policy_fields():
     }
     with pytest.raises(PolicyValidationError, match="Unknown field in security policy"):
         validate_policy_dict(raw)
+
+
+def test_reject_nonempty_detector_settings_until_implemented():
+    """Issue #783: the field validated and round-tripped but compile_policy
+    never consumed it, so tuning was silently dropped. Until it is wired
+    through, a non-empty block must fail loudly, like an unknown field."""
+    with pytest.raises(PolicyValidationError, match="not implemented yet"):
+        validate_policy_dict(
+            {"version": "1.0", "detector_settings": {"max_samples": 500}}
+        )
+
+
+def test_empty_detector_settings_block_still_valid():
+    """An absent or explicitly empty detector_settings block stays valid."""
+    schema = validate_policy_dict({"version": "1.0", "detector_settings": {}})
+    assert schema.detector_settings == {}
+
+
+def test_compile_policy_rejects_direct_schema_with_detector_settings():
+    """A SecurityPolicySchema built directly, bypassing validate_policy_dict,
+    must hit the same #783 guard in compile_policy - otherwise the settings
+    are silently dropped, the original hole."""
+    schema = SecurityPolicySchema(detector_settings={"max_samples": 500})
+    with pytest.raises(PolicyValidationError, match="not implemented yet"):
+        compile_policy(schema)
+
+
+def test_documented_example_policy_validates_and_compiles():
+    """The example in docs/SECURITY_POLICY.md must load and compile, so the
+    doc and the validator cannot drift independently (issue #783)."""
+    pytest.importorskip("yaml")
+    doc = Path(__file__).resolve().parent.parent / "docs" / "SECURITY_POLICY.md"
+    text = doc.read_text(encoding="utf-8")
+    block = text.split("```yaml", 1)[1].split("```", 1)[0]
+    schema = load_security_policy(block)
+    assert schema.name == "production_sandbox_policy"
+    policy = compile_policy(schema)
+    assert policy.policy_id == "production_sandbox_policy"
+
+    # Compiled behaviour derived from the documented rules, so the doc and
+    # the validator cannot drift into a compiled-but-wrong policy (#783).
+    assert policy.decide(ToolRequest("Read", "read")).decision == "allow"
+    assert policy.decide(ToolRequest("Write", "write")).decision == "ask"
+    assert policy.decide(ToolRequest("Bash", "execute")).decision == "deny"
+    assert policy.decide(ToolRequest("Deploy", "push")).decision == "deny"
+    subagent_write = ToolRequest("Write", "write", agent_id="untrusted_subagent")
+    assert policy.decide(subagent_write).decision == "deny"
 
 
 def test_reject_invalid_field_types():
@@ -172,7 +223,7 @@ def test_agent_list_conflicts_with_global_list_still_valid():
     """Issue #741: the new checks are scoped per agent.
 
     A tool shared between an agent's list and a *global* list is not a
-    conflict -- the agent rule intentionally overrides the global one.
+    conflict at validation time (see #782 for how the two combine).
     """
     raw = {
         "version": "1.0",
@@ -189,6 +240,97 @@ def test_agent_list_conflicts_with_global_list_still_valid():
     }
     schema = validate_policy_dict(raw)
     assert schema.agent_rules["researcher"].allowed_tools == ["Bash"]
+
+
+def _shadow_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        r
+        for r in caplog.records
+        if r.name == "snagline" and "agent-level allow has no effect" in r.getMessage()
+    ]
+
+
+def test_agent_allow_shadowed_by_global_deny_warns(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Issue #782: a global deny beats an agent allow; say so at compile time."""
+    schema = validate_policy_dict(
+        {
+            "version": "1.0",
+            "denied_tools": ["Bash"],
+            "agent_rules": {"researcher": {"allowed_tools": ["Bash"]}},
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger="snagline"):
+        policy = compile_policy(schema)
+
+    warnings = _shadow_warnings(caplog)
+    assert len(warnings) == 1
+    assert warnings[0].levelno == logging.WARNING
+    message = warnings[0].getMessage()
+    assert "'researcher'" in message
+    assert "'Bash'" in message
+    # Strictest-wins is unchanged: the global deny still decides.
+    req = ToolRequest("Bash", "execute", agent_id="researcher")
+    assert policy.decide(req).decision == "deny"
+
+
+def test_agent_allow_shadowed_by_global_ask_warns(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    schema = validate_policy_dict(
+        {
+            "version": "1.0",
+            "ask_tools": ["Write"],
+            "agent_rules": {"researcher": {"allowed_tools": ["Write"]}},
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger="snagline"):
+        policy = compile_policy(schema)
+
+    warnings = _shadow_warnings(caplog)
+    assert len(warnings) == 1
+    assert "'researcher'" in warnings[0].getMessage()
+    assert "'Write'" in warnings[0].getMessage()
+    req = ToolRequest("Write", "write", agent_id="researcher")
+    assert policy.decide(req).decision == "ask"
+
+
+def test_agent_allow_without_conflict_does_not_warn(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    schema = validate_policy_dict(
+        {
+            "version": "1.0",
+            "default_decision": "deny",
+            "denied_tools": ["Bash"],
+            "agent_rules": {"researcher": {"allowed_tools": ["Read"]}},
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger="snagline"):
+        policy = compile_policy(schema)
+
+    assert _shadow_warnings(caplog) == []
+    req = ToolRequest("Read", "read", agent_id="researcher")
+    assert policy.decide(req).decision == "allow"
+
+
+def test_agent_deny_over_global_allow_does_not_warn(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    schema = validate_policy_dict(
+        {
+            "version": "1.0",
+            "allowed_tools": ["Read"],
+            "agent_rules": {"researcher": {"denied_tools": ["Read"]}},
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger="snagline"):
+        policy = compile_policy(schema)
+
+    assert _shadow_warnings(caplog) == []
+    req = ToolRequest("Read", "read", agent_id="researcher")
+    assert policy.decide(req).decision == "deny"
 
 
 def test_compile_policy_enforces_allowed_roots():
@@ -293,3 +435,28 @@ def test_load_security_policy_directory_raises_filenotfound(tmp_path: Path):
     policy_dir.mkdir()
     with pytest.raises(FileNotFoundError, match="Security policy file not found"):
         load_security_policy(policy_dir)
+
+
+def test_empty_or_whitespace_allowed_roots_rejected() -> None:
+    for bad_root in ("", "   "):
+        with pytest.raises(
+            PolicyValidationError,
+            match="Field 'allowed_roots' must not contain an empty entry",
+        ):
+            validate_policy_dict({"allowed_roots": [bad_root]})
+
+        with pytest.raises(
+            ValueError, match="allowed_roots must not contain an empty entry"
+        ):
+            PathSecurityConfig(allowed_roots=(bad_root,))
+
+    policy = compile_policy(validate_policy_dict({"allowed_roots": ["/workspace"]}))
+    assert (
+        policy.decide(ToolRequest("read_file", resource="/etc/passwd")).decision
+        == "deny"
+    )
+    assert (
+        policy.decide(ToolRequest("read_file", resource="/workspace/app.py")).decision
+        == "allow"
+    )
+    assert validate_policy_dict({"allowed_tools": [" "]}).allowed_tools == [" "]

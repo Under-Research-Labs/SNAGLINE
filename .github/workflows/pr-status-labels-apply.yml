@@ -4,8 +4,6 @@ on:
   workflow_run:
     workflows: ["PR Status Labels"]
     types: [completed]
-  pull_request_target:
-    types: [labeled]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -18,6 +16,7 @@ on:
 # when the triggering run was started by a review on a fork-originated
 # PR. This is the only place writes happen; see pr-status-labels.yml.
 permissions:
+  actions: read
   issues: write
   pull-requests: write
 
@@ -26,7 +25,6 @@ jobs:
     runs-on: ubuntu-latest
     if: |
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request_target' && github.event.label.name == 'ready to merge') ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
     steps:
       - name: Download intent artifact
@@ -39,6 +37,9 @@ jobs:
 
       - name: Sync status labels
         uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          WF_PULL_REQUESTS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
         with:
           script: |
             const fs = require("fs");
@@ -84,19 +85,6 @@ jobs:
                 remove_labels: ["awaiting review", "changes requested"],
                 thank: true,
               };
-            } else if (context.eventName === "pull_request_target" && context.payload.action === "labeled") {
-              const labelName = context.payload.label?.name;
-              if (labelName !== "ready to merge") {
-                core.info("Labeled event for non-ready-to-merge label: " + labelName);
-                return;
-              }
-              const pr = context.payload.pull_request;
-              intent = {
-                pr_number: pr.number,
-                add_label: "ready to merge",
-                remove_labels: ["awaiting review", "changes requested"],
-                thank: true,
-              };
             } else {
               try {
                 intent = JSON.parse(fs.readFileSync("intent.json", "utf8"));
@@ -109,6 +97,34 @@ jobs:
 
             const { owner, repo } = context.repo;
             const prNumber = intent.pr_number;
+
+            const ALLOWED_LABELS = new Set([
+              "awaiting review", "changes requested", "ready to merge",
+            ]);
+            if (intent.add_label != null && !ALLOWED_LABELS.has(intent.add_label)) {
+              core.setFailed(`Unexpected add_label: ${intent.add_label}`);
+              return;
+            }
+            if (intent.remove_labels?.some(l => !ALLOWED_LABELS.has(l))) {
+              core.setFailed(`Unexpected remove_label in: ${JSON.stringify(intent.remove_labels)}`);
+              return;
+            }
+
+            if (context.eventName !== 'workflow_dispatch') {
+              const wfPRs = JSON.parse(process.env.WF_PULL_REQUESTS || '[]');
+              if (wfPRs.length > 0 && !wfPRs.some(p => p.number === prNumber)) {
+                core.warning(`PR #${prNumber} from artifact not associated with this workflow_run`);
+                return;
+              }
+            }
+
+            if (context.eventName !== 'workflow_dispatch' && process.env.EXPECTED_SHA) {
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+              if (pr.head.sha !== process.env.EXPECTED_SHA) {
+                core.warning(`SHA mismatch: PR #${prNumber} HEAD ${pr.head.sha} != workflow_run HEAD ${process.env.EXPECTED_SHA}`);
+                return;
+              }
+            }
 
             const current = await github.paginate(github.rest.issues.listLabelsOnIssue, {
               owner,

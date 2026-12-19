@@ -76,6 +76,19 @@ class AlertSink(Protocol):
         ...
 
 
+def describe_destination(destination: object) -> str:
+    """How a rejected webhook URL or routing key is named in a setup error.
+
+    An empty or whitespace-only string is shown as written; there is nothing
+    in it to leak. Anything that is not a string is named by its type only
+    (issue #1039): a destination is a credential, and a bytes URL or a
+    mapping holding one must not be copied into a message that gets logged.
+    """
+    if isinstance(destination, str):
+        return repr(destination)
+    return "None" if destination is None else type(destination).__name__
+
+
 def validate_min_severity(min_severity: str | None) -> None:
     """Validate an optional sink severity threshold."""
     levels = (SEVERITY_INFO, SEVERITY_WARNING, SEVERITY_CRITICAL)
@@ -93,13 +106,20 @@ def _finite_float(value: object) -> bool:
     returning ``False`` (issue #900). A deadline, interval, rate or cooldown
     that no float can represent can never be joined, waited or compared
     against, so it is rejected the same way the non-finite values already
-    are. Callers reject ``bool`` ahead of this check; other non-numeric types
-    keep raising ``TypeError`` exactly as ``math.isfinite`` does today.
+    are. Callers reject ``bool`` and non-numeric types ahead of this check.
     """
     try:
         return math.isfinite(value)  # type: ignore[arg-type]
     except OverflowError:
         return False
+
+
+def validate_log_level(level: int) -> None:
+    """Validate a Python logging level before configuring a sink."""
+    if isinstance(level, bool) or not isinstance(level, int) or level < 0:
+        raise ValueError(
+            f"level must be a non-negative integer; got {type(level).__name__}"
+        )
 
 
 def validate_timeout(timeout: float) -> None:
@@ -123,8 +143,18 @@ def validate_timeout(timeout: float) -> None:
     no float deadline can represent it, so ``Thread.join`` could never be
     given it as a timeout, and it belongs in the rejection rather than an
     ``OverflowError`` from the finite check itself.
+
+    A non-numeric value (issue #914) raised a bare ``TypeError`` from
+    ``math.isfinite`` instead of the ``ValueError`` every other invalid value
+    gets for this knob, which configuration code handles uniformly. Reject it
+    here, ahead of the finite check, with the same message.
     """
-    if isinstance(timeout, bool) or not _finite_float(timeout) or timeout <= 0:
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not _finite_float(timeout)
+        or timeout <= 0
+    ):
         raise ValueError(
             f"timeout must be a positive finite number of seconds; got {timeout!r}. "
             "A deadline of 0 or less aborts the POST before anything is sent, so "

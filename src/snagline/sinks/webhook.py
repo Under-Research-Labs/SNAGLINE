@@ -35,6 +35,7 @@ import json
 import logging
 import urllib.request
 from typing import Any
+from urllib.parse import urlsplit
 
 from snagline.risk import (
     SEVERITY_CRITICAL,
@@ -45,6 +46,7 @@ from snagline.risk import (
 from snagline.sinks.base import (
     _MAX_SINK_RESPONSE_BYTES,
     bounded_post,
+    describe_destination,
     describe_failure,
     make_post_pool,
     redacted_destination,
@@ -75,6 +77,31 @@ class WebhookSink:
         min_severity: str | None = None,
     ) -> None:
         self._url = url
+        # An empty destination is setup-time misconfiguration (issue #917): the
+        # POST can never deliver, and the fail-open path swallows the failure
+        # into one log line per alert, forever. Reject it here, once, ahead of
+        # timeout and severity validation.
+        # A None, int or bytes destination is the same mistake and gets the
+        # same error, not an AttributeError from .strip() (issue #1039).
+        if not isinstance(url, str) or not url.strip():
+            raise ValueError(
+                f"url must be a non-empty webhook URL; got {describe_destination(url)}. "
+                "An empty destination can never deliver, so every alert fails"
+            )
+        # Reject non-HTTP(S) schemes and hostless URLs at setup time (issue #1040):
+        # urllib cannot deliver to scheme-less, javascript:, or ftp:// URLs, and
+        # the fail-open emit path would otherwise swallow every failure silently.
+        try:
+            parts = urlsplit(url)
+            scheme = parts.scheme.strip().lower()
+            host = parts.hostname
+        except ValueError:
+            scheme, host = "", None
+        if scheme not in {"http", "https"} or not host:
+            raise ValueError(
+                f"url must be an http or https URL; got {describe_destination(url)}. "
+                "A non-HTTP destination can never deliver, so every alert fails"
+            )
         self._timeout = timeout
         validate_timeout(timeout)
         validate_min_severity(min_severity)

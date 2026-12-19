@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from snagline.authorize import ToolRequest
+from snagline.security_policy import PolicyValidationError
 
 ACTION_MAP: dict[str, str] = {
     "read_file": "read",
@@ -111,6 +112,9 @@ class McpSecurityGateway:
             context=context or {},
         )
         tool_req = mcp_req.to_tool_request()
+        # Callers must see whether a policy backed the verdict (issue
+        # #1087), including on the error paths below.
+        policy_configured = self.policy is not None or self.policy_path is not None
 
         try:
             eval_res = evaluate_request(
@@ -128,17 +132,34 @@ class McpSecurityGateway:
             return {
                 "decision": decision,
                 "allowed": allowed,
+                "policy_configured": eval_res["policy_configured"],
                 "reason": eval_res["reason"],
                 "tool_name": name,
                 "security_score": eval_res["security_score"],
                 "findings": eval_res["findings"],
                 "matched_rules": eval_res["matched_rules"],
             }
+        except PolicyValidationError as err:
+            # An invalid policy is a configuration failure, not a transient
+            # evaluation error: it must never take the fail-open path, or a
+            # rejected policy would grant the call it was meant to block
+            # (issue #783 review).
+            return {
+                "decision": "deny",
+                "allowed": False,
+                "policy_configured": policy_configured,
+                "reason": f"Invalid security policy, call denied: {err}",
+                "tool_name": name,
+                "security_score": 100.0,
+                "findings": [],
+                "matched_rules": ["gateway_invalid_policy"],
+            }
         except Exception as err:
             if self.fail_closed:
                 return {
                     "decision": "deny",
                     "allowed": False,
+                    "policy_configured": policy_configured,
                     "reason": f"Security gateway evaluation error (fail-closed): {err}",
                     "tool_name": name,
                     "security_score": 100.0,
@@ -148,6 +169,7 @@ class McpSecurityGateway:
             return {
                 "decision": "allow",
                 "allowed": True,
+                "policy_configured": policy_configured,
                 "reason": f"Security gateway evaluation error (fail-open): {err}",
                 "tool_name": name,
                 "security_score": 0.0,

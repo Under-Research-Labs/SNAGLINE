@@ -211,7 +211,7 @@ def test_an_endpoint_failure_is_still_relayed(caplog) -> None:
         ),
         (
             "snagline.sinks.slack",
-            SlackSink("https://hooks.slack.example/services/T/B/secret"),
+            SlackSink("https://hooks.slack.com/services/T/B/secret"),
         ),
         (
             "snagline.sinks.pagerduty",
