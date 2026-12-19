@@ -152,6 +152,7 @@ class ContinuumAdapter:
         self._run_id = run_id
         self._clock = clock or time.time
         self._cursor = -1 if start_at_tail else 0
+        self._cursor_lock = threading.Lock()
         #: action key -> epoch seconds of the observed claim, for latency pairing
         self._pending_claims: dict[str, float] = {}
         self._stop = threading.Event()
@@ -226,9 +227,10 @@ class ContinuumAdapter:
     def push(self, entry: Any) -> bool:
         """Translate one live-tailed ledger entry and ingest it.
 
-        Push mode: for callers that observe entries as they are appended and
-        prefer handing them over directly. Returns True when an event was
-        ingested. Never raises.
+        Deliver callbacks in ledger order and finish the handoff before
+        polling for more entries. The cursor advances past skipped or failed
+        entries too, so a poisoned entry cannot stall polling. Returns True
+        when an event was ingested. Never raises.
         """
         sequence = getattr(entry, "sequence", None)
         try:
@@ -258,7 +260,8 @@ class ContinuumAdapter:
     def _advance(self, sequence: Any) -> None:
         """Move the poll cursor past an entry, whatever happened to it."""
         if isinstance(sequence, int) and not isinstance(sequence, bool):
-            self._cursor = max(self._cursor, sequence)
+            with self._cursor_lock:
+                self._cursor = max(self._cursor, sequence)
 
     def translate(self, entry: Any) -> StepEvent | None:
         """Map one ledger entry to a ``StepEvent``; None for irrelevant types."""
@@ -295,13 +298,16 @@ class ContinuumAdapter:
         except Exception:
             logger.warning(
                 "snagline continuum adapter: last_sequence failed for run %s; "
-                "starting from sequence 0",
+                "falling back to sequence 0 if no cursor is set",
                 self._run_id,
                 exc_info=True,
             )
-            self._cursor = 0
-            return
-        self._cursor = max(tail, 0)
+            tail = 0
+        # Keep storage I/O outside the lock. A push during the lookup takes
+        # precedence over both the tail snapshot and the failure fallback.
+        with self._cursor_lock:
+            if self._cursor < 0:
+                self._cursor = max(tail, 0)
 
     def _perception(
         self, event_time: float, sequence: Any, payload: Mapping[str, Any]

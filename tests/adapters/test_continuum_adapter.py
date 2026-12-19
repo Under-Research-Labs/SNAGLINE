@@ -15,6 +15,8 @@ from __future__ import annotations
 import importlib
 import logging
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 
@@ -379,6 +381,54 @@ def test_first_poll_resumes_after_push(start_at_tail: bool) -> None:
     assert storage.read_calls[0]["after"] == 2
     assert [e.step_id for e in monitor.events] == ["2", "3"]
     assert adapter.poll() == 0
+
+
+@pytest.mark.parametrize("tail", [1, 3, None])
+def test_push_during_initial_tail_lookup_preserves_cursor(tail: int | None) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingStorage(FakeStorage):
+        def last_sequence(self, run_id: str) -> int:
+            started.set()
+            if not release.wait(timeout=5) or tail is None:
+                raise RuntimeError("tail unavailable")
+            return tail
+
+    pushed = make_perception(2)
+    storage = BlockingStorage([make_perception(1), pushed, make_branch(3)])
+    monitor = RecordingMonitor()
+    adapter = ContinuumAdapter(monitor, storage, "run-1")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        poll = pool.submit(adapter.poll)
+        try:
+            assert started.wait(timeout=5)
+            assert adapter.push(pushed)
+        finally:
+            release.set()
+        assert poll.result(timeout=5) == 1
+
+    assert storage.read_calls[0]["after"] == 2
+    assert [e.step_id for e in monitor.events] == ["2", "3"]
+
+
+def test_failed_push_is_skipped_when_polling_takes_over() -> None:
+    class FailingMonitor(RecordingMonitor):
+        def ingest(self, event: Any) -> None:
+            if event.step_id == "2":
+                raise RuntimeError("monitor unavailable")
+            super().ingest(event)
+
+    pushed = make_perception(2)
+    storage = FakeStorage([make_perception(1), pushed, make_branch(3)])
+    monitor = FailingMonitor()
+    adapter = ContinuumAdapter(monitor, storage, "run-1")
+
+    assert not adapter.push(pushed)
+    assert adapter.poll() == 1
+    assert storage.read_calls[0]["after"] == 2
+    assert [e.step_id for e in monitor.events] == ["3"]
 
 
 def test_datetime_timestamps_accepted() -> None:
