@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import sys
 import types
+from collections.abc import Coroutine
+from functools import wraps
+from typing import Any
 
 import pytest
 
@@ -58,6 +61,27 @@ def test_wrap_client_records_error_and_propagates():
     assert raised
     assert len(mon.events) == 1
     assert mon.events[0].error is True
+
+
+def test_decorated_ainvoke_records_failure_on_await() -> None:
+    class Model:
+        async def _invoke(self, prompt: str) -> str:
+            raise RuntimeError("async boom")
+
+        @wraps(_invoke)
+        def ainvoke(self, prompt: str) -> Coroutine[Any, Any, str]:
+            return self._invoke(prompt)
+
+    mon = _SpyMonitor()
+    model = wrap_client(mon, Model())
+    pending = model.ainvoke("hi")
+    before_await = len(mon.events)
+    with pytest.raises(RuntimeError, match="async boom"):
+        asyncio.run(pending)
+
+    assert before_await == 0
+    (event,) = mon.events
+    assert event.error is True
 
 
 def _force_absent(monkeypatch):

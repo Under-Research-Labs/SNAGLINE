@@ -124,7 +124,11 @@ def _wrap_one(monitor, original, tool_name, guard=None, inner=False):
     if getattr(original, "__snagline_wrapped__", False):
         return original
     counter = itertools.count()
-    is_async = inspect.iscoroutinefunction(original)
+    # A sync decorator can hide an async method behind __wrapped__. Await
+    # the decorated call so latency and errors reflect the completed operation.
+    is_async = inspect.iscoroutinefunction(original) or inspect.iscoroutinefunction(
+        inspect.unwrap(original)
+    )
     # ``invoke`` on a chat model delegates to ``generate`` (and ``ainvoke`` to
     # ``agenerate``), so patching all four on one instance emits two events for
     # one user-facing call -- the outer entrypoint plus the generation it called
