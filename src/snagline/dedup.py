@@ -25,6 +25,31 @@ import json
 from typing import Any
 
 
+def _normalize(value: Any) -> Any:
+    """Tag containers as well as extra types so user keys cannot imitate a tag."""
+    if isinstance(value, dict):
+        pairs = [(_normalize(k), _normalize(v)) for k, v in value.items()]
+        return ("dict", sorted(pairs, key=json.dumps))
+    if isinstance(value, (list, tuple)):
+        return ("list", [_normalize(item) for item in value])
+    if isinstance(value, (set, frozenset)):
+        # Mixed element types may not be directly comparable.
+        return ("set", sorted((_normalize(item) for item in value), key=json.dumps))
+    if isinstance(value, (bytes, bytearray)):
+        return ("bytes", value.hex())
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return ("object", type(value).__module__, type(value).__qualname__, str(value))
+
+
+def _serialize(value: Any) -> str:
+    try:
+        return json.dumps(value, sort_keys=True)
+    except TypeError:
+        # Keep existing JSON fingerprints and separate the two encodings.
+        return "extended:" + json.dumps(_normalize(value))
+
+
 class EventDeduplicator:
     """In-memory payload deduplication filter."""
 
@@ -33,7 +58,7 @@ class EventDeduplicator:
 
     def is_duplicate(self, payload: Any) -> bool:
         """Check if payload digest has already been observed."""
-        normalized = json.dumps(payload, sort_keys=True)
+        normalized = _serialize(payload)
         h = hashlib.sha256(normalized.encode()).hexdigest()
         if h in self._seen_hashes:
             return True
