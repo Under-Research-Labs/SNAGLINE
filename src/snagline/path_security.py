@@ -62,7 +62,7 @@ import posixpath
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from snagline.events import make_signature
 
@@ -92,6 +92,27 @@ class PathFinding:
     severity: PathSeverity
     reason: str
     path_signature: str
+
+
+def _check_base_dir(base_dir: object) -> None:
+    """Reject a ``base_dir`` that is not a string or a path-like object.
+
+    A bytes ``base_dir`` made ``normalize_lexical_path`` raise ``TypeError``,
+    and inside ``inspect_path`` the rules that hit it were skipped, so a path
+    was checked against a root that was never normalized and reported clean
+    (issue #1060). It is setup-time configuration and fails where it is given.
+    """
+    if base_dir is None or isinstance(base_dir, str):
+        return
+    if isinstance(base_dir, os.PathLike):
+        # A path-like object is fine when it stands for text: one that yields
+        # bytes (or nothing usable) would fail later, inside a rule.
+        try:
+            if isinstance(os.fspath(base_dir), str):
+                return
+        except TypeError:
+            pass
+    raise ValueError(f"base_dir must be a string; got {type(base_dir).__name__}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +145,7 @@ class PathSecurityConfig:
     allowed_roots: tuple[str, ...] | None = None
     denied_paths: tuple[str, ...] = ()
     denied_patterns: tuple[str, ...] = ()
-    base_dir: str | None = None
+    base_dir: str | os.PathLike[str] | None = None
     enabled_rules: frozenset[str] | None = None
     disabled_rules: frozenset[str] = frozenset()
     severity_overrides: Mapping[str, PathSeverity] = field(default_factory=dict)
@@ -132,6 +153,7 @@ class PathSecurityConfig:
     decision: Literal["ask", "deny"] = "deny"
 
     def __post_init__(self) -> None:
+        _check_base_dir(self.base_dir)
         if self.min_severity not in _SEVERITY_RANK:
             raise ValueError(
                 f"invalid min_severity {self.min_severity!r}; "
@@ -147,6 +169,10 @@ class PathSecurityConfig:
                     f"invalid severity override {sev!r} for rule {rule_id!r}; "
                     f"must be one of {sorted(_SEVERITY_RANK)}"
                 )
+        if self.allowed_roots is not None:
+            for root in self.allowed_roots:
+                if not isinstance(root, str) or not root.strip():
+                    raise ValueError("allowed_roots must not contain an empty entry")
 
 
 # ---------------------------------------------------------------------------
@@ -156,9 +182,28 @@ class PathSecurityConfig:
 _WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:")
 
 
+def _path_text(path: Any) -> Any:
+    """Return ``path`` as text, or raise ``ValueError`` when it is not a path.
+
+    ``os.fspath`` raises a bare ``TypeError`` for ``None`` or a number, which a
+    caller guarding with ``except ValueError`` does not catch (issue #1059).
+    bytes, and a path-like object that yields bytes, pass through as they did:
+    issue #1044 owns that contract.
+    """
+    if isinstance(path, str):
+        return path
+    if isinstance(path, (bytes, os.PathLike)):
+        try:
+            return os.fspath(path)
+        except TypeError:
+            # A path-like object whose __fspath__ returns neither str nor bytes.
+            pass
+    raise ValueError(f"path must be a string; got {type(path).__name__}")
+
+
 def normalize_lexical_path(
     path: str | os.PathLike[str],
-    base_dir: str | None = None,
+    base_dir: str | os.PathLike[str] | None = None,
 ) -> str:
     """Normalize a path lexically without accessing the filesystem.
 
@@ -166,7 +211,8 @@ def normalize_lexical_path(
     references, collapses redundant separators and ``.`` / ``..`` segments,
     and resolves relative paths against ``base_dir`` if provided.
     """
-    raw = os.fspath(path)
+    _check_base_dir(base_dir)
+    raw = _path_text(path)
     if not raw or not raw.strip():
         return ""
 
@@ -514,7 +560,7 @@ def inspect_path(
     Pure function: no filesystem access, no stat calls, no subprocesses.
     Empty or whitespace-only input yields no findings.
     """
-    raw_str = os.fspath(path) if not isinstance(path, str) else path
+    raw_str = _path_text(path)
     if not raw_str or not raw_str.strip():
         return ()
 

@@ -46,7 +46,12 @@ from snagline.calibration import (
     build_plan,
     resolve_baseline_profile,
 )
-from snagline.config import Config, validate_halt_timeout_s, validate_policy
+from snagline.config import (
+    Config,
+    validate_halt_timeout_s,
+    validate_min_severity,
+    validate_policy,
+)
 from snagline.detectors.base import Detector
 from snagline.events import StepEvent
 from snagline.risk import FailureRisk, _is_finite_number
@@ -280,8 +285,34 @@ class Monitor:
         min_severity_for_halt: float | None = None,
         config: Config | None = None,
     ) -> None:
+        # A bare string is a caller bug (one component passed where a
+        # collection was expected): list() would accept it and store one
+        # character per component, leaving the monitor permanently deaf with
+        # AttributeErrors inside the fail-open handlers (issue #926). Reject
+        # it at construction with the parameter named.
+        if isinstance(detectors, (str, bytes)):
+            raise ValueError(
+                "detectors must be a list or tuple of detector instances, "
+                f"not a single {type(detectors).__name__}"
+            )
+        if isinstance(sinks, (str, bytes)):
+            raise ValueError(
+                "sinks must be a list or tuple of alert sinks, not a single "
+                f"{type(sinks).__name__}"
+            )
         self._detectors = list(detectors)
-        self._sinks = list(sinks)
+        sink_list = list(sinks)
+        # A None element is a caller bug (issue #945): dispatch would fail
+        # on ``None.emit`` inside the fail-open sink path and every alert
+        # would vanish with at most a swallowed fault log. Reject it at
+        # construction with the parameter named, like the wrapper sinks
+        # already do for ``sink=None`` (#916).
+        if any(sink is None for sink in sink_list):
+            raise ValueError(
+                "sinks must be a list or tuple of alert sink instances; "
+                "got a None element"
+            )
+        self._sinks = sink_list
         self._state = state_backend or default_state_backend()
         # Horizon-scale time axis (issue #92). Inert unless one of the opt-in
         # horizon knobs is set on the config; all state lives in ``_clocks``,
@@ -364,6 +395,8 @@ class Monitor:
         setup time, like log_format (issue #119) -- never at ingest time.
         """
         normalized = validate_policy(policy)
+        if on_risk is not None and not callable(on_risk):
+            raise ValueError("on_risk must be callable or None")
         if normalized == "callback" and on_risk is None:
             logger.warning(
                 "snagline: policy='callback' without an on_risk callable; "
@@ -390,8 +423,7 @@ class Monitor:
                 )
         # Risk scores live in [0, 1]; a threshold outside that range would
         # silently disable or permanently enable halting.
-        if not 0.0 <= float(min_severity_for_halt) <= 1.0:
-            raise ValueError("min_severity_for_halt must be within [0, 1]")
+        validate_min_severity(min_severity_for_halt)
         self._policy = normalized
         self._on_risk = on_risk
         self._halt_url = halt_url
@@ -437,7 +469,8 @@ class Monitor:
         """Run all detectors against ``event`` and dispatch any risks.
 
         Never raises under the default ``fail_open=True``. With
-        ``fail_open=False``, a detector or sink exception propagates.
+        ``fail_open=False``, invalid timestamps raise ``ValueError`` and detector
+        or sink exceptions propagate.
 
         Detection runs under a per-episode lock, but dispatch to sinks happens
         *outside* that lock (issue #8): a slow or network-bound sink (e.g. the
@@ -470,6 +503,9 @@ class Monitor:
                     f"{type(event.episode_id).__name__}"
                 )
             return
+        if not self._fail_open and not _is_finite_number(event.timestamp):
+            raise ValueError("StepEvent.timestamp must be a finite number")
+
         # Per-episode retention cap (issue #184): touch LRU and evict if over
         # cap. Done outside the episode lock so eviction of a different id
         # does not deadlock. Note that "LRU by last-seen is safe" is only true
@@ -852,6 +888,8 @@ class Monitor:
         #399). A sink registered mid-dispatch receives the *next* dispatched
         risk, not the one in flight.
         """
+        if sink is None:
+            raise ValueError("add_sink requires an AlertSink instance; got None")
         self._sinks.append(sink)
 
     def remove_sink(self, sink: AlertSink) -> bool:

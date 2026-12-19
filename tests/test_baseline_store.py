@@ -196,3 +196,64 @@ def test_legitimate_scope_names_still_round_trip(tmp_path):
     assert store.list_versions("acme-corp", "prod_v2.eu") == ["v1"]
     assert store.load("acme-corp", "prod_v2.eu") is not None
     assert store.load_version("acme-corp", "prod_v2.eu", "v1") is not None
+
+
+# --- issue #1006: max_versions must be a positive integer --------------------
+
+_NOT_A_COUNT = [True, False, 1.5, 2.0, "10", None, [3]]
+
+
+@pytest.mark.parametrize("bad", _NOT_A_COUNT)
+def test_constructor_rejects_non_integer_max_versions(tmp_path, bad: object) -> None:
+    # A bool is an int in Python and 1.5 passes ``< 1``, so each of these used
+    # to be stored verbatim (or raised a bare TypeError for str / None).
+    with pytest.raises(ValueError, match="max_versions must be an integer >= 1"):
+        BaselineStore(str(tmp_path / "store"), max_versions=bad)  # type: ignore[arg-type]
+    assert not (tmp_path / "store").exists()
+
+
+@pytest.mark.parametrize("bad", [b for b in _NOT_A_COUNT if b is not None])
+def test_save_rejects_non_integer_max_versions(tmp_path, bad: object) -> None:
+    root = tmp_path / "store"
+    store = BaselineStore(str(root), max_versions=3)
+    store.save(BaselineProfile(), version="v0")
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob("*.json")}
+    with pytest.raises(
+        ValueError, match=r"max_versions must be an integer >= 1.*save\(\)"
+    ):
+        store.save(BaselineProfile(), version="v1", max_versions=bad)  # type: ignore[arg-type]
+    # Rejected before any file is touched: no version the caller never heard of,
+    # and the latest pointer is not rewritten either.
+    assert store.list_versions() == ["v0"]
+    after = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob("*.json")}
+    assert after == before
+    assert not list(root.rglob("*.tmp"))
+
+
+def test_fractional_max_versions_no_longer_fails_on_the_second_save(tmp_path) -> None:
+    # The reported repro: the first save succeeded, the second wrote its
+    # version file and then raised TypeError from the slice in _prune.
+    with pytest.raises(ValueError, match="max_versions"):
+        BaselineStore(str(tmp_path / "store"), max_versions=1.5)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", [0, -1])
+def test_zero_and_negative_max_versions_still_raise(tmp_path, bad: int) -> None:
+    with pytest.raises(ValueError, match="max_versions must be >= 1"):
+        BaselineStore(str(tmp_path / "store"), max_versions=bad)
+    store = BaselineStore(str(tmp_path / "store"))
+    with pytest.raises(ValueError, match=r"max_versions must be >= 1.*save\(\)"):
+        store.save(BaselineProfile(), max_versions=bad)
+
+
+def test_integer_max_versions_prunes_as_before(tmp_path) -> None:
+    store = BaselineStore(str(tmp_path / "store"), max_versions=2)
+    for version in ("v0", "v1", "v2"):
+        store.save(BaselineProfile(), version=version)
+    assert store.list_versions() == ["v1", "v2"]
+    # The per-call override still wins, and never prunes the version it wrote.
+    store.save(BaselineProfile(), version="v3", max_versions=1)
+    assert store.list_versions() == ["v3"]
+    # save(max_versions=None) means "use the store's limit".
+    store.save(BaselineProfile(), version="v4", max_versions=None)
+    assert store.list_versions() == ["v3", "v4"]

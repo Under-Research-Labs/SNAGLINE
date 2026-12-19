@@ -1,26 +1,29 @@
 name: Auto Assign
 
+# Migrated from pull_request + pull_request_target to pull_request +
+# workflow_run. The pull_request leg handles same-repo PRs directly;
+# fork PRs fail with 403 (caught gracefully) and are assigned by the
+# workflow_run leg which runs in the base context with write access.
+
 on:
   pull_request:
     types: [opened]
-  pull_request_target:
-    types: [opened]
+  workflow_run:
+    workflows: ["PR Bot Record"]
+    types: [completed]
 
 jobs:
-  assign:
+  assign-direct:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       issues: write
       pull-requests: write
     steps:
-      - name: Assign PR to owner
+      - name: Assign PR to owner (same-repo PRs)
         uses: actions/github-script@v9
         with:
           script: |
-            // For fork PRs the pull_request event runs with a read-only token and
-            // addAssignees returns 403. Catch it so the check stays green — the
-            // pull_request_target run (same PR) will do the real assignment with
-            // write scope. This keeps the (pull_request) check from ever failing.
             try {
               await github.rest.issues.addAssignees({
                 owner: context.repo.owner,
@@ -36,7 +39,61 @@ jobs:
                 return;
               }
               console.log('Assign failed non-fatal: ' + msg);
-              // Do not throw — keep the check green for the PR. The
-              // pull_request_target run will retry with proper permissions.
+            }
+
+  assign-fork:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Download recorded pull_request payload
+        uses: actions/download-artifact@v8
+        with:
+          name: pr-bot-payload
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assign PR to owner (fork PRs via workflow_run)
+        uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          WF_PULL_REQUESTS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const eventPayload = JSON.parse(fs.readFileSync('payload.json', 'utf8'));
+
+            if (eventPayload.action !== 'opened') return;
+
+            const prNumber = eventPayload.pull_request.number;
+
+            const wfPRs = JSON.parse(process.env.WF_PULL_REQUESTS || '[]');
+            if (wfPRs.length > 0 && !wfPRs.some(p => p.number === prNumber)) {
+              core.warning(`PR #${prNumber} from artifact not associated with this workflow_run`);
               return;
+            }
+            const { data: pr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: prNumber,
+            });
+            if (pr.head.sha !== process.env.EXPECTED_SHA) {
+              core.warning(`SHA mismatch: PR #${prNumber} HEAD ${pr.head.sha} != workflow_run HEAD ${process.env.EXPECTED_SHA}`);
+              return;
+            }
+
+            try {
+              await github.rest.issues.addAssignees({
+                owner,
+                repo,
+                issue_number: prNumber,
+                assignees: ['Cyrax321'],
+              });
+              console.log('Assigned Cyrax321 to PR #' + prNumber);
+            } catch (e) {
+              console.log('Assign failed non-fatal: ' + (e.message || String(e)));
             }

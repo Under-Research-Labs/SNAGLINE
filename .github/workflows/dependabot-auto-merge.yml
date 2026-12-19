@@ -1,23 +1,69 @@
 name: Dependabot Auto Merge
 
+# Migrated from pull_request_target to workflow_run. The record phase
+# (PR Bot Record) captures the payload; this workflow approves and
+# enables auto-merge for Dependabot PRs with write access.
+
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize]
+  workflow_run:
+    workflows: ["PR Bot Record"]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+  contents: write
 
 jobs:
   automerge:
-    if: github.actor == 'dependabot[bot]' && github.repository == github.event.repository.full_name
+    if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-      contents: write
     steps:
-      - name: Approve and enable auto-merge
+      - name: Download recorded pull_request payload
+        uses: actions/download-artifact@v8
+        with:
+          name: pr-bot-payload
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Approve and enable auto-merge for Dependabot
         uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          WF_PULL_REQUESTS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
         with:
           script: |
+            const fs = require('fs');
             const { owner, repo } = context.repo;
-            const prNumber = context.payload.pull_request.number;
+            const eventPayload = JSON.parse(fs.readFileSync('payload.json', 'utf8'));
+
+            const action = eventPayload.action;
+            if (action !== 'opened' && action !== 'reopened' && action !== 'synchronize') return;
+
+            const prNumber = eventPayload.pull_request.number;
+
+            const wfPRs = JSON.parse(process.env.WF_PULL_REQUESTS || '[]');
+            if (wfPRs.length > 0 && !wfPRs.some(p => p.number === prNumber)) {
+              core.warning(`PR #${prNumber} from artifact not associated with this workflow_run`);
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: prNumber,
+            });
+
+            if (pr.head.sha !== process.env.EXPECTED_SHA) {
+              core.warning(`SHA mismatch: PR #${prNumber} HEAD ${pr.head.sha} != workflow_run HEAD ${process.env.EXPECTED_SHA}`);
+              return;
+            }
+
+            // Only act on Dependabot PRs from the base repository (not forks)
+            if (pr.user.login !== 'dependabot[bot]') return;
+            if (pr.head.repo?.full_name !== pr.base.repo.full_name) {
+              console.log(`Skipping fork Dependabot PR #${prNumber}`);
+              return;
+            }
 
             const reviews = await github.paginate(github.rest.pulls.listReviews, {
               owner,
@@ -26,13 +72,6 @@ jobs:
             });
             const alreadyApproved = reviews.some((r) => r.user.login === "github-actions[bot]" && r.state === "APPROVED");
             if (!alreadyApproved) {
-              // Guarded (issue #266): repositories with "Allow GitHub Actions
-              // to create and approve pull requests" disabled (the default
-              // off) reject this call with 422, which used to crash the job
-              // before enableAutoMerge was ever reached -- so auto-merge was
-              // silently never enabled and every bump needed a manual merge.
-              // Approval is advisory; branch protection still enforces any
-              // required reviews. Keep going either way.
               try {
                 await github.rest.pulls.createReview({
                   owner,

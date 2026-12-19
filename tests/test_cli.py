@@ -47,7 +47,14 @@ def test_build_sinks_slack_and_pagerduty():
     from snagline.cli import _build_sinks
 
     assert isinstance(
-        _build_sinks(_args(sink="slack", slack_url="u"), Config()).pop(), SlackSink
+        _build_sinks(
+            _args(
+                sink="slack",
+                slack_url="https://hooks.slack.com/services/T000/B000/secret",
+            ),
+            Config(),
+        ).pop(),
+        SlackSink,
     )
     assert isinstance(
         _build_sinks(_args(sink="pagerduty", pagerduty_key="k"), Config()).pop(),
@@ -66,6 +73,18 @@ def test_build_sinks_requires_url():
     with pytest.raises(SystemExit) as exc:
         _build_sinks(_args(sink="pagerduty"), Config())
     assert exc.value.code == 2
+
+
+def test_build_sinks_invalid_pagerduty_source_is_clean_config_error(capsys):
+    from snagline.cli import _build_sinks
+
+    with pytest.raises(SystemExit) as exc:
+        _build_sinks(
+            _args(sink="pagerduty", pagerduty_key="k", pagerduty_source=" "),
+            Config(),
+        )
+    assert exc.value.code == 2
+    assert "source must be a non-empty" in capsys.readouterr().err
 
 
 def test_build_sinks_cooldown_wraps():
@@ -213,6 +232,61 @@ def test_main_bench_runs():
     assert main(["bench"]) == 0
 
 
+def _fake_bench_stats():
+    return {"n": 10, "median_us": 1.5, "p99_us": 2.5}
+
+
+def test_bench_warns_on_stderr_when_system_load_is_high(monkeypatch, capsys):
+    # Issue #1086: timings taken on a loaded machine must say so, on
+    # stderr only, while still printing the metrics and exiting 0.
+    import sys
+
+    import snagline.cli as cli
+
+    monkeypatch.setitem(sys.modules, "benchmarks.overhead_benchmark", None)
+    monkeypatch.setattr(cli, "_inline_benchmark", _fake_bench_stats)
+    monkeypatch.setattr(cli, "_system_load", lambda: (18.16, 8))
+
+    assert cli._cmd_bench() == 0
+
+    captured = capsys.readouterr()
+    assert "system load is high (18.16 on 8 cores)" in captured.err
+    assert "not comparable" in captured.err
+    assert "snagline overhead benchmark" in captured.out
+    assert "warning" not in captured.out
+
+
+def test_bench_is_quiet_when_system_load_is_low(monkeypatch, capsys):
+    import sys
+
+    import snagline.cli as cli
+
+    monkeypatch.setitem(sys.modules, "benchmarks.overhead_benchmark", None)
+    monkeypatch.setattr(cli, "_inline_benchmark", _fake_bench_stats)
+    monkeypatch.setattr(cli, "_system_load", lambda: (0.40, 8))
+
+    assert cli._cmd_bench() == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_bench_load_warning_degrades_without_load_average():
+    from snagline.cli import _bench_load_warning
+
+    # Platforms without os.getloadavg report None; that must stay silent,
+    # and a load of exactly one task per core is not a warning either.
+    assert _bench_load_warning([None, None]) is None
+    assert _bench_load_warning([(8.0, 8), None]) is None
+    assert _bench_load_warning([None, (9.0, 8)]) is not None
+
+
+def test_system_load_counts_available_cpus(monkeypatch):
+    import snagline.cli as cli
+
+    monkeypatch.setattr(cli.os, "getloadavg", lambda: (3.0, 0.0, 0.0), raising=False)
+    monkeypatch.setattr(cli.os, "sched_getaffinity", lambda pid: {0, 1}, raising=False)
+    assert cli._system_load() == (3.0, 2)
+
+
 def test_main_hook_forwards_to_out(tmp_path, monkeypatch):
     out = tmp_path / "out.jsonl"
     payload = json.dumps(
@@ -228,6 +302,72 @@ def test_main_hook_forwards_to_out(tmp_path, monkeypatch):
     assert main(["hook", "--out", str(out)]) == 0
     assert out.exists()
     assert json.loads(out.read_text().splitlines()[0])["episode_id"] == "sess-cli"
+
+
+def test_main_hook_with_no_destination_warns_on_stderr_and_exits_zero(
+    monkeypatch, capsys
+):
+    """A hook wired without --url or --out must surface the silent local-ingest
+    fallback so the misconfiguration is discoverable (issue #1091)."""
+    payload = json.dumps(
+        {
+            "hook_event_name": "PostToolUse",
+            "session_id": "sess-cli",
+            "tool_use_id": "tu-1",
+            "tool_name": "search",
+            "tool_input": {"q": "cat"},
+        }
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+
+    assert main(["hook"]) == 0
+
+    err = capsys.readouterr().err
+    assert "no --url or --out given" in err
+    assert "local Monitor" in err
+
+
+def test_main_hook_with_out_does_not_emit_no_destination_warning(
+    tmp_path, monkeypatch, capsys
+):
+    """--out is a real destination; the no-destination warning must stay silent."""
+    out = tmp_path / "out.jsonl"
+    payload = json.dumps(
+        {
+            "hook_event_name": "PostToolUse",
+            "session_id": "sess-cli",
+            "tool_use_id": "tu-1",
+            "tool_name": "search",
+            "tool_input": {"q": "cat"},
+        }
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+
+    assert main(["hook", "--out", str(out)]) == 0
+
+    err = capsys.readouterr().err
+    assert "no --url or --out given" not in err
+
+
+def test_main_hook_with_url_does_not_emit_no_destination_warning(monkeypatch, capsys):
+    """--url is a real destination; the no-destination warning must stay silent."""
+    payload = json.dumps(
+        {
+            "hook_event_name": "PostToolUse",
+            "session_id": "sess-cli",
+            "tool_use_id": "tu-1",
+            "tool_name": "search",
+            "tool_input": {"q": "cat"},
+        }
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    # Avoid a real network POST; the destination branch only needs to run.
+    monkeypatch.setattr("snagline.cli.bounded_post", lambda *args, **kwargs: None)
+
+    assert main(["hook", "--url", "http://example.invalid/sink"]) == 0
+
+    err = capsys.readouterr().err
+    assert "no --url or --out given" not in err
 
 
 def test_main_serve_starts_server(monkeypatch):
@@ -253,6 +393,20 @@ def test_main_serve_starts_server(monkeypatch):
         "read_timeout": 30.0,
         "episode_ttl_seconds": None,
     }
+
+
+def test_main_serve_warns_when_no_policy_is_set(monkeypatch, capsys, tmp_path):
+    """Issue #1087: starting serve without --policy warns on stderr, the
+    same way a missing --auth-token does; with --policy it stays quiet."""
+    monkeypatch.delenv("SNAGLINE_SERVE_AUTH_TOKEN", raising=False)
+    monkeypatch.setattr("snagline.server.http_server.serve", lambda *a, **k: None)
+    assert main(["serve"]) == 0
+    assert "no --policy set" in capsys.readouterr().err
+
+    policy_path = tmp_path / "policy.json"
+    policy_path.write_text("{}", encoding="utf-8")
+    assert main(["serve", "--policy", str(policy_path)]) == 0
+    assert "no --policy set" not in capsys.readouterr().err
 
 
 def test_main_serve_passes_auth_token_and_limits(monkeypatch):

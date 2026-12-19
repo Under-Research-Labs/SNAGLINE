@@ -1,0 +1,1 @@
+`Config` now rejects bool values for numeric knobs (thresholds, windows, floors, and counts) at construction with `ValueError`, instead of comparison validators silently accepting `True`/`False` and folding them to 1.0/0.0 in detector math. Genuine bool fields and all numeric values are unchanged (#985).

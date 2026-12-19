@@ -1,0 +1,1 @@
+`LoopDetector` now drops events with a non-string `action_signature` (in addition to empty signatures) before counting, so unsigned steps carrying values like `123` from distinct tools can no longer collide into a false loop alarm.

@@ -20,10 +20,13 @@ fields, types, tool restrictions, and detector parameters while rejecting unknow
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from snagline.authorize import Decision
+
+logger = logging.getLogger("snagline")
 
 
 class PolicyValidationError(ValueError):
@@ -80,6 +83,57 @@ KNOWN_AGENT_FIELDS: set[str] = {
 }
 
 
+def _reject_unimplemented_detector_settings(detector_settings: dict[str, Any]) -> None:
+    """Reject a non-empty detector_settings block until the field is wired through.
+
+    Issue #783: a non-empty block was validated, persisted and then silently
+    dropped, since compile_policy never reads it -- the exact failure mode
+    this strict schema exists to prevent. Until the field is wired through,
+    reject it loudly the way an unknown field is rejected. An absent or
+    explicitly empty block stays valid. Shared by validate_policy_dict and
+    compile_policy so a directly-built schema cannot bypass the guard.
+    """
+    if detector_settings:
+        raise PolicyValidationError(
+            "'detector_settings' is validated but not implemented yet: "
+            "compile_policy never consumes it, so a non-empty block is "
+            "rejected instead of being silently dropped (issue #783). "
+            "Remove the block or leave it empty."
+        )
+
+
+def _validate_identifier(raw: dict[str, Any], field_name: str, default: str) -> str:
+    """Return the policy's ``name`` or ``version``, which must be a real string.
+
+    Neither is coerced with str() (issue #1047): a templating mistake used to
+    yield a policy named "None" or a version "1", accepted in silence. An
+    absent key keeps its default. Whitespace-only counts as empty:
+    compile_policy uses the name as the policy_id, and a blank one is as hard
+    to find as "None".
+    """
+    if field_name not in raw:
+        return default
+    val = raw[field_name]
+    if not isinstance(val, str):
+        raise PolicyValidationError(
+            f"Field {field_name!r} must be a non-empty string; got {type(val).__name__}"
+        )
+    if not val.strip():
+        raise PolicyValidationError(
+            f"Field {field_name!r} must be a non-empty string; got {val!r}"
+        )
+    return val
+
+
+def _validate_non_empty_roots(roots: list[str]) -> None:
+    """Reject empty or whitespace-only entries in ``allowed_roots``."""
+    for item in roots:
+        if not item.strip():
+            raise PolicyValidationError(
+                "Field 'allowed_roots' must not contain an empty entry"
+            )
+
+
 def validate_policy_dict(raw: dict[str, Any]) -> SecurityPolicySchema:
     """Strictly validate a raw policy dictionary against the security schema."""
     if not isinstance(raw, dict):
@@ -92,12 +146,9 @@ def validate_policy_dict(raw: dict[str, Any]) -> SecurityPolicySchema:
         if k not in KNOWN_POLICY_FIELDS:
             raise PolicyValidationError(f"Unknown field in security policy: {k!r}")
 
-    # 2. Version validation
-    version = str(raw.get("version", "1.0"))
-    if not version:
-        raise PolicyValidationError("Policy 'version' cannot be empty")
-
-    name = str(raw.get("name", "default_security_policy"))
+    # 2. Version and name validation
+    version = _validate_identifier(raw, "version", "1.0")
+    name = _validate_identifier(raw, "name", "default_security_policy")
 
     # 3. Profile & Default decision validation
     profile = raw.get("profile")
@@ -125,6 +176,7 @@ def validate_policy_dict(raw: dict[str, Any]) -> SecurityPolicySchema:
     denied_tools = _validate_str_list("denied_tools")
     ask_tools = _validate_str_list("ask_tools")
     allowed_roots = _validate_str_list("allowed_roots")
+    _validate_non_empty_roots(allowed_roots)
 
     # 5. Conflict checks
     allow_set = set(allowed_tools)
@@ -203,6 +255,7 @@ def validate_policy_dict(raw: dict[str, Any]) -> SecurityPolicySchema:
     detector_settings = raw.get("detector_settings", {})
     if not isinstance(detector_settings, dict):
         raise PolicyValidationError("'detector_settings' must be a mapping")
+    _reject_unimplemented_detector_settings(detector_settings)
 
     return SecurityPolicySchema(
         version=version,
@@ -280,8 +333,39 @@ def load_security_policy(source: str | Any) -> SecurityPolicySchema:
     return validate_policy_dict(raw)
 
 
+def _warn_shadowed_agent_allows(schema: SecurityPolicySchema) -> None:
+    """Warn about agent-level allows that a global deny/ask cancels (#782).
+
+    ``Policy.decide`` is strictest-wins, so an agent's ``allowed_tools`` entry
+    cannot override a global ``denied_tools`` or ``ask_tools`` entry for the
+    same tool. Such an allow is dead configuration that reads as a loosening;
+    say so instead of letting it fail silently.
+    """
+    global_denied = set(schema.denied_tools)
+    global_ask = set(schema.ask_tools)
+    for agent_id, a_spec in schema.agent_rules.items():
+        for tool in dict.fromkeys(a_spec.allowed_tools):
+            if tool in global_denied:
+                winner = "deny"
+            elif tool in global_ask:
+                winner = "ask"
+            else:
+                continue
+            logger.warning(
+                "snagline: agent %r allows tool %r, but the global %s rule for "
+                "that tool is stricter and wins; the agent-level allow has no effect",
+                agent_id,
+                tool,
+                winner,
+            )
+
+
 def compile_policy(schema: SecurityPolicySchema) -> Any:
     """Compile a validated SecurityPolicySchema into an executable Authorization Policy."""
+    # A schema built directly (not via validate_policy_dict) must hit the
+    # same #783 guard: never compile a policy whose detector_settings would
+    # be silently dropped.
+    _reject_unimplemented_detector_settings(schema.detector_settings)
     from snagline.authorize import (
         Policy,
         Rule,
@@ -291,8 +375,11 @@ def compile_policy(schema: SecurityPolicySchema) -> Any:
         deny_tools,
     )
 
+    _warn_shadowed_agent_allows(schema)
+
     rules: list[Rule] = []
-    # 1. Per-agent rules take highest precedence
+    # 1. Per-agent rules. These add to the global rules below; they cannot
+    #    loosen them, because Policy.decide takes the strictest verdict.
     if schema.agent_rules:
         for agent_id, a_spec in schema.agent_rules.items():
             if a_spec.denied_tools:

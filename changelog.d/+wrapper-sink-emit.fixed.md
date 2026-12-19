@@ -1,0 +1,1 @@
+`BatchingSink` and `DedupSink` now reject a wrapped sink without a callable `emit` method at construction with `ValueError`, instead of accepting it and silently swallowing every alert through their fail-open paths. Genuine sinks keep working exactly as today.

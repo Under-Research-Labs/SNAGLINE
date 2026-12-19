@@ -76,12 +76,33 @@ class AlertSink(Protocol):
         ...
 
 
+def describe_destination(destination: object) -> str:
+    """How a rejected webhook URL or routing key is named in a setup error.
+
+    An empty or whitespace-only string is shown as written; there is nothing
+    in it to leak. Anything that is not a string is named by its type only
+    (issue #1039): a destination is a credential, and a bytes URL or a
+    mapping holding one must not be copied into a message that gets logged.
+    """
+    if isinstance(destination, str):
+        return repr(destination)
+    return "None" if destination is None else type(destination).__name__
+
+
 def validate_min_severity(min_severity: str | None) -> None:
     """Validate an optional sink severity threshold."""
     levels = (SEVERITY_INFO, SEVERITY_WARNING, SEVERITY_CRITICAL)
     if min_severity is not None and min_severity not in levels:
         raise ValueError(
             f"invalid min_severity {min_severity!r}; must be one of {sorted(levels)}"
+        )
+
+
+def validate_log_level(level: int) -> None:
+    """Validate a Python logging level before configuring a sink."""
+    if isinstance(level, bool) or not isinstance(level, int) or level < 0:
+        raise ValueError(
+            f"level must be a non-negative integer; got {type(level).__name__}"
         )
 
 
@@ -101,8 +122,18 @@ def validate_timeout(timeout: float) -> None:
     bug, and one that fails silently rather than loudly. ``False`` was already
     rejected as the 0 it folds to. Reject both ahead of the finite check, like
     the other numeric validators in this codebase.
+
+    A non-numeric value (issue #914) raised a bare ``TypeError`` from
+    ``math.isfinite`` instead of the ``ValueError`` every other invalid value
+    gets for this knob, which configuration code handles uniformly. Reject it
+    here, ahead of the finite check, with the same message.
     """
-    if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
         raise ValueError(
             f"timeout must be a positive finite number of seconds; got {timeout!r}. "
             "A deadline of 0 or less aborts the POST before anything is sent, so "

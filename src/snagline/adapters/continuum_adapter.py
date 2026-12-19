@@ -144,6 +144,8 @@ class ContinuumAdapter:
         start_at_tail: bool = True,
         clock: Callable[[], float] | None = None,
     ) -> None:
+        if not isinstance(run_id, str) or not run_id:
+            raise ValueError("run_id must be a non-empty string")
         self._monitor = monitor
         self._storage = storage
         self._run_id = run_id

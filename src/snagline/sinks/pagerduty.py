@@ -42,6 +42,7 @@ from snagline.risk import (
 from snagline.sinks.base import (
     _MAX_SINK_RESPONSE_BYTES,
     bounded_post,
+    describe_destination,
     describe_failure,
     format_sink_repr,
     make_post_pool,
@@ -82,7 +83,30 @@ class PagerDutySink:
         min_severity: str | None = None,
     ) -> None:
         self._key = routing_key
+        # An empty routing key is setup-time misconfiguration (issue #917): the
+        # Events API POST can never trigger an incident, and the fail-open path
+        # swallows the failure into one log line per alert, forever. Reject it
+        # here, once, ahead of timeout and severity validation.
+        # A None, int or bytes destination is the same mistake and gets the
+        # same error, not an AttributeError from .strip() (issue #1039).
+        if not isinstance(routing_key, str) or not routing_key.strip():
+            raise ValueError(
+                f"routing_key must be a non-empty PagerDuty routing key; "
+                f"got {describe_destination(routing_key)}. "
+                "An empty routing key can never trigger an incident, so every "
+                "alert fails"
+            )
         self._timeout = timeout
+        # The source rides in every payload as the incident source (issue
+        # #1117). An empty, whitespace only, or non-string source is the same
+        # setup mistake as a bad routing key, so reject it here with the
+        # same error shape instead of sending it to PagerDuty on every alert.
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError(
+                f"source must be a non-empty PagerDuty incident source; "
+                f"got {describe_destination(source)}. "
+                "An empty source cannot identify where the incident came from"
+            )
         self._source = source
         validate_timeout(timeout)
         validate_min_severity(min_severity)

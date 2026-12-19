@@ -261,13 +261,20 @@ def _build_sinks(args: argparse.Namespace, cfg: Config) -> list[AlertSink]:
             raise SystemExit(2)
         from snagline.sinks.pagerduty import PagerDutySink
 
-        sinks.append(
-            PagerDutySink(
-                args.pagerduty_key,
-                source=args.pagerduty_source,
-                min_severity=args.min_severity,
+        try:
+            sinks.append(
+                PagerDutySink(
+                    args.pagerduty_key,
+                    source=args.pagerduty_source,
+                    min_severity=args.min_severity,
+                )
             )
-        )
+        except ValueError as exc:
+            # A bad routing key or source is a configuration mistake, so
+            # report it the same clean way as a missing flag instead of
+            # letting the traceback escape watch and serve.
+            print(f"snagline: {exc}", file=sys.stderr)
+            raise SystemExit(2) from None
     else:
         sinks.extend(_console_sinks(cfg, args.min_severity))
     return _maybe_dedup(sinks, args.cooldown_seconds)
@@ -706,10 +713,22 @@ def _iter_lines(
                 return
 
 
+def _resolve_watch_config(args: argparse.Namespace) -> Config | None:
+    if args.episode_id is not None and (
+        not isinstance(args.episode_id, str) or not args.episode_id
+    ):
+        print(
+            "snagline watch: --episode-id must be a non-empty string",
+            file=sys.stderr,
+        )
+        return None
+    return _resolve_config_or_usage(args, "watch")
+
+
 def _cmd_watch(args: argparse.Namespace) -> int:
     # Resolve the effective config once (config file -> SNAGLINE_* env) so
     # log_format and every other knob layer identically across subcommands.
-    cfg = _resolve_config_or_usage(args, "watch")
+    cfg = _resolve_watch_config(args)
     if cfg is None:
         return 2
     try:
@@ -885,6 +904,13 @@ def _cmd_hook(args: argparse.Namespace) -> int:
 
     if not args.url and not args.out:
         # Fail-open by construction; Monitor.default() is also fail-open.
+        # Surface the no-destination fallback so a miswired hook is discoverable
+        # instead of silently looking healthy while dropping every risk (#1091).
+        print(
+            "snagline hook: no --url or --out given; the event is ingested into a "
+            "local Monitor and discarded",
+            file=sys.stderr,
+        )
         with suppress(Exception):
             monitor = Monitor.default(config=_build_config(args))
             monitor.ingest(event)
@@ -1072,6 +1098,11 @@ def _cmd_baseline_retrain(args: argparse.Namespace) -> int:
             deployment=args.deployment,
             max_versions=args.max_versions,
         )
+    except ValueError as exc:
+        # Zero fitted events (#1085): keep the previously active baseline
+        # instead of replacing it with an empty profile.
+        print(f"snagline baseline retrain: {exc}", file=sys.stderr)
+        return 3
     except OSError as exc:
         print(
             f"snagline baseline retrain: cannot read {window}: {exc}", file=sys.stderr
@@ -1079,6 +1110,7 @@ def _cmd_baseline_retrain(args: argparse.Namespace) -> int:
         return 3
 
     profile = store.load_version(args.tenant, args.deployment, version)
+    _warn_skipped_lines(profile, "snagline baseline retrain")
     tools = len(profile.tools) if profile is not None else 0
     steps = profile.total_steps if profile is not None else 0
     print(
@@ -1104,6 +1136,22 @@ def _list_stored_versions(store, tenant: str, deployment: str) -> int:
     for v in versions:
         print(f"  {v}")
     return 0
+
+
+def _warn_skipped_lines(profile: BaselineProfile | None, prefix: str) -> None:
+    """Report trajectory lines the baseline fitter skipped (#1085).
+
+    A partially malformed trajectory still fits and exits 0, but the
+    operator should see how much of it was dropped instead of reading a
+    clean success.
+    """
+    skipped = getattr(profile, "skipped_lines", 0)
+    if skipped:
+        print(
+            f"{prefix}: warning: skipped {skipped} malformed line(s) "
+            "while fitting the baseline",
+            file=sys.stderr,
+        )
 
 
 def _save_profile(profile: BaselineProfile, path: str) -> bool:
@@ -1274,12 +1322,21 @@ def _cmd_baseline(args: argparse.Namespace) -> int:
                 deployment=args.deployment,
                 max_versions=args.max_versions,
             )
+        except ValueError as exc:
+            # Zero fitted events (#1085): nothing was stored, and the
+            # pipeline must see a failure, not a stored empty profile.
+            print(f"snagline baseline: {exc}", file=sys.stderr)
+            return 1
         except OSError as exc:
             print(
                 f"snagline baseline: cannot open {args.trajectory}: {exc}",
                 file=sys.stderr,
             )
             return 2
+        _warn_skipped_lines(
+            store.load_version(args.tenant, args.deployment, version),
+            "snagline baseline",
+        )
         print(
             f"snagline baseline: stored version {version} for "
             f"{args.tenant}/{args.deployment}"
@@ -1358,12 +1415,19 @@ def _cmd_baseline(args: argparse.Namespace) -> int:
 
     try:
         profile = fit_baseline_from_jsonl(args.trajectory)
+    except ValueError as exc:
+        # Zero fitted events (#1085): exit non-zero and leave any existing
+        # output file untouched instead of overwriting it with an empty
+        # profile that reads as success downstream.
+        print(f"snagline baseline: {exc}", file=sys.stderr)
+        return 1
     except OSError as exc:
         print(
             f"snagline baseline: cannot open {args.trajectory}: {exc}",
             file=sys.stderr,
         )
         return 2
+    _warn_skipped_lines(profile, "snagline baseline")
     if not _save_profile(profile, args.output):
         return 2
 
@@ -1375,6 +1439,32 @@ def _cmd_baseline(args: argparse.Namespace) -> int:
         print(_tool_line(tb))
     print(f"snagline baseline: wrote {args.output}")
     return 0
+
+
+def _warn_serve_open_endpoints(auth_token: str | None, policy: str | None) -> None:
+    """Warn at startup about serve surfaces left open by missing flags.
+
+    No auth token leaves every endpoint open to anyone who can reach the
+    port. No --policy (issue #1087) leaves POST /security/eval with no
+    policy rules to apply, so its verdict defaults to allow unless an
+    inspector or the risk score blocks; responses also carry
+    ``"policy_configured": false`` in that state. Both are states an
+    operator can choose, but neither should be silent.
+    """
+    if not auth_token:
+        print(
+            "snagline serve: no --auth-token / $SNAGLINE_SERVE_AUTH_TOKEN set; "
+            "every endpoint is open to anyone who can reach this port",
+            file=sys.stderr,
+        )
+    if not policy:
+        print(
+            "snagline serve: no --policy set; POST /security/eval applies "
+            "no policy rules and defaults to allow unless an inspector or "
+            "the risk score blocks (responses report "
+            '"policy_configured": false)',
+            file=sys.stderr,
+        )
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
@@ -1522,12 +1612,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
             "(issues #93, #169)",
             file=sys.stderr,
         )
-    if not auth_token:
-        print(
-            "snagline serve: no --auth-token / $SNAGLINE_SERVE_AUTH_TOKEN set; "
-            "every endpoint is open to anyone who can reach this port",
-            file=sys.stderr,
-        )
+    _warn_serve_open_endpoints(auth_token, getattr(args, "policy", None))
     with suppress(KeyboardInterrupt):
         # TLS kwargs are forwarded only when requested: with no TLS flags the
         # serve() call is exactly what it was before issue #120, byte-for-byte.
@@ -1683,6 +1768,39 @@ def _inline_benchmark(
     return stats
 
 
+def _system_load() -> tuple[float, int] | None:
+    """One-minute load average and CPU count, or None where the platform
+    cannot report a load average."""
+    try:
+        load = os.getloadavg()[0]
+    except (AttributeError, OSError):
+        return None
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    return load, cpus or 1
+
+
+def _bench_load_warning(samples: list[tuple[float, int] | None]) -> str | None:
+    """Warning for a bench run taken under high system load, else None.
+
+    A load average above one runnable task per core means the timings were
+    competing for CPU and are not comparable to published figures (#1086).
+    """
+    measured = [sample for sample in samples if sample is not None]
+    if not measured:
+        return None
+    load, cpus = max(measured, key=lambda sample: sample[0] / sample[1])
+    if load / cpus <= 1.0:
+        return None
+    return (
+        f"snagline bench: warning: system load is high "
+        f"({load:.2f} on {cpus} cores); timings are not comparable "
+        f"to published figures"
+    )
+
+
 def _cmd_bench() -> int:
     try:
         from benchmarks.overhead_benchmark import run_benchmark
@@ -1691,7 +1809,11 @@ def _cmd_bench() -> int:
         # shipped, so fall back to an inline measurement rather than crashing.
         run_benchmark = _inline_benchmark
 
+    load_before = _system_load()
     stats = run_benchmark()
+    warning = _bench_load_warning([load_before, _system_load()])
+    if warning:
+        print(warning, file=sys.stderr)
     print("snagline overhead benchmark")
     print(f"  steps measured : {stats['n']}")
     print(f"  median        : {stats['median_us']:.2f} us/step")

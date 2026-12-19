@@ -1,0 +1,1 @@
+`SideEffectGuardDetector` now rejects bool, non-numeric, and non-finite explicit `score` values at construction with `ValueError`, instead of storing `True` as a 1.0 score or failing later when the risk is constructed at fire time. Genuine numeric scores keep working exactly as before.

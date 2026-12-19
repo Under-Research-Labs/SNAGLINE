@@ -1,8 +1,8 @@
 name: PR Status Labels
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize]
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
   pull_request_review:
     types: [submitted]
 
@@ -64,6 +64,18 @@ jobs:
                   // Post a visible notice, but only if the apply step
                   // actually finds and removes a stale ready-to-merge.
                   notify_on_reset: true,
+                };
+              } else if (action === "labeled") {
+                const labelName = context.payload.label?.name;
+                if (labelName !== "ready to merge") {
+                  core.info(`Label "${labelName}" is not status-related; nothing to do.`);
+                  return;
+                }
+                intent = {
+                  pr_number: pr.number,
+                  add_label: null,
+                  remove_labels: ["awaiting review", "changes requested"],
+                  thank: true,
                 };
               } else {
                 // opened or reopened

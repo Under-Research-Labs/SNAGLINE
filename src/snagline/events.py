@@ -49,6 +49,10 @@ class StepEvent:
     host sets deliberately: adapters only forward it and never derive it,
     because guessing wrong either hides duplicate charges or flags harmless
     reads. Detectors may read this boolean (it is a flag, not content).
+
+    Instances are hashable by their immutable fields. ``metadata`` is mutable
+    and therefore excluded from the hash, though it still takes part in
+    equality (issue #1064).
     """
 
     step_id: str
@@ -79,13 +83,61 @@ class StepEvent:
     error_type: str | None = None
     tokens_in: int | None = None
     tokens_out: int | None = None
+    # Mutable and never read by detectors, so it is excluded from the hash:
+    # hashing the dict made every instance unhashable (issue #1064), and a
+    # metadata mutation would otherwise invalidate any set the event sits in.
+    # Equality still compares metadata, so two events that differ only there
+    # are unequal -- they just share a hash.
     metadata: dict = field(
-        default_factory=dict
+        default_factory=dict, hash=False
     )  # adapter-specific; detectors never read this
     side_effect: bool = False  # host-declared non-idempotent action (issue #88)
     intent: str | None = (
         None  # host-declared task/intent or high-level purpose (issue #603)
     )
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.step_id, str) or not self.step_id:
+            raise ValueError("step_id must be a non-empty string")
+        if not isinstance(self.episode_id, str) or not self.episode_id:
+            raise ValueError("episode_id must be a non-empty string")
+        # Numeric and container fields are typed here, not at first use: a
+        # wrong-typed value otherwise survives construction and either raises
+        # ``TypeError`` deep inside a detector or is folded into the detection
+        # math -- ``BaselineProfile.add_event`` sums a string ``latency_ms``
+        # without complaint (issue #1063). ``timestamp`` is deliberately left
+        # to the ingest-time checks: non-strict ingestion documents tolerating
+        # an unusable timestamp without consuming detector state (issue #887).
+        # Only the type name travels in the message; a wrong-typed value can
+        # be an arbitrary object whose ``repr`` may be huge or carry a
+        # credential.
+        if self.latency_ms is not None and (
+            isinstance(self.latency_ms, bool)
+            or not isinstance(self.latency_ms, (int, float))
+        ):
+            raise ValueError(
+                "latency_ms must be a number or None; "
+                f"got {type(self.latency_ms).__name__}"
+            )
+        for label, count in (
+            ("tokens_in", self.tokens_in),
+            ("tokens_out", self.tokens_out),
+        ):
+            if count is None:
+                continue
+            if isinstance(count, bool) or not isinstance(count, int):
+                raise ValueError(
+                    f"{label} must be an integer or None; got {type(count).__name__}"
+                )
+        if not isinstance(self.metadata, dict):
+            raise ValueError(
+                f"metadata must be a dict; got {type(self.metadata).__name__}"
+            )
+        for label, flag in (("error", self.error), ("side_effect", self.side_effect)):
+            if not isinstance(flag, bool):
+                raise ValueError(
+                    f"{label} must be a boolean; got {type(flag).__name__}"
+                )
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,23 +198,66 @@ def _clear_signature_cache() -> None:
 # Keys that identify one object instance or run, never the logical action.
 # langchain-core 1.9 puts a fresh ``id`` on every message and includes it in
 # the message repr, so hashing ``str(messages)`` gave every repeated prompt a
-# unique signature and defeated loop detection (issue #853).
+# unique signature and defeated loop detection (issue #853). They are only
+# stripped from framework envelopes; user tool arguments keep every key, so
+# business identifiers like ``id="record-0"`` stay part of the signature
+# (issue #1003).
 _VOLATILE_SIGNATURE_KEYS = frozenset({"id", "run_id", "runId"})
 
+# Keys that mark a mapping as a framework message/run envelope rather than a
+# user tool-argument mapping. With ``preserve_keys=True`` (tool arguments),
+# business ids must survive, but a nested envelope's generated ids still
+# change nothing about the logical action, so envelope-shaped mappings keep
+# the volatile-key stripping even then (issue #1003 review).
+#
+# The test is structural on purpose. Neither a generic key such as ``type`` nor
+# a role-like value such as ``type="human"`` is framework evidence: a record
+# lookup may take ``{"id": "record-0", "type": "human"}`` as ordinary
+# business data, and treating that as an envelope collapsed every record into
+# one signature (issue #1003 review follow-ups). Only keys that a framework
+# message dump always carries count.
+_ENVELOPE_STRUCTURE_KEYS = frozenset(
+    {
+        "additional_kwargs",
+        "response_metadata",
+        "usage_metadata",
+        "tool_call_id",
+        "tool_calls",
+        "kwargs",
+        "generations",
+        "llm_output",
+    }
+)
 
-def _stable_signature_value(value: Any) -> Any:
+
+def _is_framework_envelope(value: dict) -> bool:
+    return bool(_VOLATILE_SIGNATURE_KEYS & value.keys()) and bool(
+        _ENVELOPE_STRUCTURE_KEYS & value.keys()
+    )
+
+
+def _stable_signature_value(value: Any, *, preserve_keys: bool = False) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, dict):
+        strip_volatile = not preserve_keys or _is_framework_envelope(value)
         return {
-            str(key): _stable_signature_value(value[key])
+            str(key): _stable_signature_value(value[key], preserve_keys=preserve_keys)
             for key in sorted(value, key=str)
-            if key not in _VOLATILE_SIGNATURE_KEYS
+            if not strip_volatile or key not in _VOLATILE_SIGNATURE_KEYS
         }
     if isinstance(value, (list, tuple)):
-        return [_stable_signature_value(item) for item in value]
+        return [
+            _stable_signature_value(item, preserve_keys=preserve_keys) for item in value
+        ]
     if isinstance(value, (set, frozenset)):
-        return sorted((_stable_signature_value(item) for item in value), key=repr)
+        return sorted(
+            (
+                _stable_signature_value(item, preserve_keys=preserve_keys)
+                for item in value
+            ),
+            key=repr,
+        )
     # Message-like objects (duck-typed, no framework import): keep only the
     # semantic role and content, never the object's repr, which may carry a
     # volatile per-instance id.
@@ -171,28 +266,34 @@ def _stable_signature_value(value: Any) -> Any:
     if content is not None and isinstance(message_type, str):
         stable: dict[str, Any] = {
             "type": message_type,
-            "content": _stable_signature_value(content),
+            "content": _stable_signature_value(content, preserve_keys=preserve_keys),
         }
         name = getattr(value, "name", None)
         if name:
             stable["name"] = name
         tool_calls = getattr(value, "tool_calls", None)
         if tool_calls:
-            stable["tool_calls"] = _stable_signature_value(tool_calls)
+            stable["tool_calls"] = _stable_signature_value(
+                tool_calls, preserve_keys=preserve_keys
+            )
         return stable
     return str(value)
 
 
-def stable_signature_text(value: Any) -> str:
+def stable_signature_text(value: Any, *, preserve_keys: bool = False) -> str:
     """Serialize ``value`` for ``make_signature`` without volatile ids.
 
     Converts nested messages, content blocks, and mappings to a canonical
     JSON string with instance/run identifiers removed and keys sorted, so
     two logically identical calls produce identical text (issue #853).
     Plain strings pass through the same normalization as nested content.
+
+    Pass ``preserve_keys=True`` for user tool arguments: their keys are
+    business data, not framework metadata, so ``{"id": "record-0"}`` and
+    ``{"id": "record-1"}`` must keep distinct signatures (issue #1003).
     """
     return json.dumps(
-        _stable_signature_value(value),
+        _stable_signature_value(value, preserve_keys=preserve_keys),
         ensure_ascii=False,
         sort_keys=True,
         default=str,

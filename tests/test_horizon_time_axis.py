@@ -105,6 +105,14 @@ def test_idle_gap_resets_with_episode() -> None:
     assert len([r for r in sink.risks if r.trigger == "idle_gap"]) == 2
 
 
+@pytest.mark.parametrize("timestamp", ["1.5", True, float("nan"), float("inf")])
+def test_strict_ingest_rejects_invalid_timestamp(timestamp: object) -> None:
+    monitor = Monitor([], [], fail_open=False)
+    with pytest.raises(ValueError, match="timestamp"):
+        monitor.ingest(_event("bad", cast(float, timestamp)))
+    monitor.ingest(_event("valid", 1.5))
+
+
 def test_first_event_never_fires_idle_or_budget() -> None:
     sink = CapturingSink()
     m = _monitor(sink, idle_warn_seconds=0.001, max_episode_wall_seconds=0.001)
@@ -430,6 +438,21 @@ def test_invalid_horizon_config_fails_loudly() -> None:
         Config(max_window=0)
     with pytest.raises(ValueError):
         Config(cusum_refit_every=-1)
+
+
+def test_cusum_refit_every_rejects_bool_and_non_integers_issue_985() -> None:
+    """Issue #985: ``True >= 0`` is true, so a bool passed the range check and
+    the refit cadence silently became every 1 sample. Non-integer numbers are
+    rejected the same way the neighbouring count validators reject them.
+    """
+    for bad in (True, False, 1.5, 0.0, "3"):
+        with pytest.raises(ValueError):
+            Config(cusum_refit_every=bad)  # type: ignore[arg-type]
+
+    # Valid controls: real integers, including 0 which disables refits.
+    assert Config(cusum_refit_every=0).cusum_refit_every == 0
+    assert Config(cusum_refit_every=1).cusum_refit_every == 1
+    assert Config(cusum_refit_every=10).cusum_refit_every == 10
 
 
 def test_jump_past_budget_emits_no_stale_warning_afterward() -> None:

@@ -51,11 +51,10 @@ import json
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 
+from snagline._authorization import _MAX_RESOURCE_CHARS, Decision, RuleVerdict
 from snagline.events import make_signature
-
-Decision = Literal["allow", "ask", "deny"]
 
 #: Every legal decision, most-permissive first. Ordering is load-bearing:
 #: :func:`_rank` uses it so the strictest verdict wins regardless of rule order.
@@ -136,7 +135,7 @@ class ToolRequest:
     ``"content" in request.tool_input`` still answers "was content
     supplied?".
 
-    The structural cap bounds the retained copy: strings longer than
+    The structural cap bounds the retained copy: strings and byte values longer than
     :data:`_MAX_RESOURCE_CHARS` are truncated and containers deeper than
     :data:`_REDACT_DEPTH` collapse, so a request never holds an unbounded
     body even in memory.
@@ -251,11 +250,6 @@ _CONTENT_KEYS = frozenset(
     }
 )
 
-#: Cap on a retained structural value. A policy matches on paths and patterns;
-#: nobody writes one against a 4 MB search expression, and this object is built
-#: once per tool call, so an unbounded value is a per-call memory hazard.
-_MAX_RESOURCE_CHARS = 4096
-
 _CONTENT_MARKER = "<content redacted>"
 
 
@@ -264,6 +258,13 @@ _CONTENT_MARKER = "<content redacted>"
 #: ``{"changes": [{"new_string": ...}]}``); anything deeper is collapsed to the
 #: marker instead of being retained.
 _REDACT_DEPTH = 3
+
+
+def _sequence_type(value: Any) -> Callable[[Iterable[Any]], Any] | None:
+    for container in (list, tuple, set, frozenset):
+        if isinstance(value, container):
+            return container
+    return None
 
 
 def _redact_value(value: Any, depth: int) -> Any:
@@ -281,18 +282,15 @@ def _redact_value(value: Any, depth: int) -> Any:
             else _redact_value(item, depth - 1)
             for key, item in value.items()
         }
-    if isinstance(value, (list, tuple)):
+    container = _sequence_type(value)
+    if container is not None:
         if depth <= 0:
             return _CONTENT_MARKER
-        items = [_redact_value(item, depth - 1) for item in value]
-        return tuple(items) if isinstance(value, tuple) else items
-    if isinstance(value, (set, frozenset)):
-        if depth <= 0:
-            return _CONTENT_MARKER
-        items = [_redact_value(item, depth - 1) for item in value]
-        return frozenset(items) if isinstance(value, frozenset) else set(items)
+        return container(_redact_value(item, depth - 1) for item in value)
     if isinstance(value, str) and len(value) > _MAX_RESOURCE_CHARS:
         return value[:_MAX_RESOURCE_CHARS] + "...<truncated>"
+    if isinstance(value, (bytes, bytearray)):
+        return _CONTENT_MARKER
     return value
 
 
@@ -309,18 +307,16 @@ def _cap_value(value: Any, depth: int) -> Any:
         if depth <= 0:
             return _CONTENT_MARKER
         return {key: _cap_value(item, depth - 1) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
+    container = _sequence_type(value)
+    if container is not None:
         if depth <= 0:
             return _CONTENT_MARKER
-        items = [_cap_value(item, depth - 1) for item in value]
-        return tuple(items) if isinstance(value, tuple) else items
-    if isinstance(value, (set, frozenset)):
-        if depth <= 0:
-            return _CONTENT_MARKER
-        items = [_cap_value(item, depth - 1) for item in value]
-        return frozenset(items) if isinstance(value, frozenset) else set(items)
+        return container(_cap_value(item, depth - 1) for item in value)
     if isinstance(value, str) and len(value) > _MAX_RESOURCE_CHARS:
         return value[:_MAX_RESOURCE_CHARS] + "...<truncated>"
+    if isinstance(value, (bytes, bytearray)):
+        # Keep one extra byte so rules can detect truncation by length.
+        return bytes(value[: _MAX_RESOURCE_CHARS + 1])
     return value
 
 
@@ -371,15 +367,6 @@ def _first_str(data: Mapping[str, Any], keys: Iterable[str]) -> str | None:
         if isinstance(value, str) and value:
             return value
     return None
-
-
-@dataclass(frozen=True, slots=True)
-class RuleVerdict:
-    """One rule's answer. ``decision=None`` means "I have no opinion"."""
-
-    rule_id: str
-    decision: Decision | None = None
-    reason: str = ""
 
 
 #: A rule is any callable over one request. Returning ``None`` (or a verdict

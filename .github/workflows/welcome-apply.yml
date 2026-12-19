@@ -1,0 +1,91 @@
+name: Welcome Apply
+
+# Phase 2 of the PR welcome message. Runs via workflow_run from PR Bot
+# Record, which captures the pull_request payload as an artifact. This
+# workflow checks first-time contributor status via the API and posts
+# the welcome comment with write access.
+
+on:
+  workflow_run:
+    workflows: ["PR Bot Record"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  welcome-pr:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download recorded pull_request payload
+        uses: actions/download-artifact@v8
+        with:
+          name: pr-bot-payload
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Welcome first-time PR author
+        uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          WF_PULL_REQUESTS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const eventPayload = JSON.parse(fs.readFileSync('payload.json', 'utf8'));
+
+            if (eventPayload.action !== 'opened') return;
+
+            const prNumber = eventPayload.pull_request.number;
+
+            const wfPRs = JSON.parse(process.env.WF_PULL_REQUESTS || '[]');
+            if (wfPRs.length > 0 && !wfPRs.some(p => p.number === prNumber)) {
+              core.warning(`PR #${prNumber} from artifact not associated with this workflow_run`);
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: prNumber,
+            });
+
+            if (pr.head.sha !== process.env.EXPECTED_SHA) {
+              core.warning(`SHA mismatch: PR #${prNumber} HEAD ${pr.head.sha} != workflow_run HEAD ${process.env.EXPECTED_SHA}`);
+              return;
+            }
+
+            const author = pr.user.login;
+
+            // Check if this is the author's first PR
+            const { data: prs } = await github.rest.pulls.list({
+              owner,
+              repo,
+              state: 'all',
+              per_page: 100,
+            });
+            const authorPrs = prs.filter(p => p.user.login === author);
+            const isFirst = authorPrs.length <= 1;
+
+            if (isFirst) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: prNumber,
+                body: [
+                  `Thanks for your first pull request to SNAGLINE.`,
+                  ``,
+                  `Getting a change from idea to open PR is the hard part, and you`,
+                  `have already done it. CI will run automatically. Please make sure`,
+                  `it passes and that your PR title follows conventional commits`,
+                  `(for example \`feat:\` or \`fix:\`). A maintainer will review it soon.`,
+                  ``,
+                  `Review feedback is normal and expected, so do not worry about`,
+                  `getting everything perfect on the first try. Thanks again for`,
+                  `contributing.`,
+                ].join('\n'),
+              });
+            }

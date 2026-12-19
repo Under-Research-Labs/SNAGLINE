@@ -114,7 +114,7 @@ class _RecordingResponse:
     "sink",
     [
         lambda: WebhookSink(url="http://hooks.example/alerts"),
-        lambda: SlackSink(webhook_url="http://hooks.example/slack"),
+        lambda: SlackSink(webhook_url="https://hooks.slack.com/services/T/B/secret"),
         lambda: PagerDutySink(routing_key="deadbeef"),
     ],
 )
