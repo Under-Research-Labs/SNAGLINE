@@ -99,8 +99,22 @@ class _BytesWrapper:
         return self._value
 
 
+class _StripBypassStr(str):
+    def strip(self, chars: str | None = None) -> str:
+        return "not-blank"
+
+
 @pytest.mark.parametrize(
-    "path", ["   ", b" \t", _TextWrapper("\n"), _BytesWrapper(b"  ")]
+    "path",
+    [
+        "",
+        "   ",
+        b" \t",
+        os.fsencode("\u00a0"),
+        _StripBypassStr("   "),
+        _TextWrapper("\n"),
+        _BytesWrapper(b"  "),
+    ],
 )
 def test_a_blank_path_is_refused_at_construction(
     path: str | bytes | _TextWrapper | _BytesWrapper,
