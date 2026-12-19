@@ -109,22 +109,15 @@ class SnaglineAutogenHandler:
         kind = str(d.get("type") or d.get("event_type") or "")
         emitted: list[StepEvent] = []
 
-        # Tool call requests: content is a list of FunctionCall(name, arguments).
-        if "ToolCallRequest" in kind or "tool_call" in kind.lower():
-            calls = d.get("content") or []
-            if not isinstance(calls, list):
-                calls = [calls]
-            for call in calls:
-                cd = _to_dict(call)
-                name = cd.get("name") or cd.get("tool") or "tool"
-                args = cd.get("arguments") if "arguments" in cd else str(call)
-                emitted.append(
-                    self._emit("tool_call", name, args=str(args), error=False)
-                )
-            return emitted
-
-        # Tool call execution results: content is a list of FunctionExecutionResult.
-        if "ToolCallExecution" in kind or "tool_result" in kind.lower():
+        # Match results first: snake_case result names also contain "tool_call".
+        kind_lower = kind.lower()
+        if (
+            "ToolCallExecution" in kind
+            or "tool_result" in kind_lower
+            or "tool_call_result" in kind_lower
+            or "tool_call_execution" in kind_lower
+            or "tool_call_error" in kind_lower
+        ):
             results = d.get("content") or []
             if not isinstance(results, list):
                 results = [results]
@@ -134,6 +127,20 @@ class SnaglineAutogenHandler:
                 is_error = bool(rd.get("is_error") or rd.get("error"))
                 emitted.append(
                     self._emit("tool_call", name, args=str(rd), error=is_error)
+                )
+            return emitted
+
+        # Tool call requests: content is a list of FunctionCall(name, arguments).
+        if "ToolCallRequest" in kind or "tool_call" in kind_lower:
+            calls = d.get("content") or []
+            if not isinstance(calls, list):
+                calls = [calls]
+            for call in calls:
+                cd = _to_dict(call)
+                name = cd.get("name") or cd.get("tool") or "tool"
+                args = cd.get("arguments") if "arguments" in cd else str(call)
+                emitted.append(
+                    self._emit("tool_call", name, args=str(args), error=False)
                 )
             return emitted
 
