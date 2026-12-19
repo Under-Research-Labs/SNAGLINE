@@ -80,6 +80,23 @@ def test_autogen_handler_maps_tool_execution_error(kind: str) -> None:
     assert mon.events == events
 
 
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"type": "tool_call_error"},
+        {"type": "tool_call_result", "is_error": True},
+        {"event_type": "tool_call_execution", "error": "failed"},
+    ],
+)
+def test_autogen_result_uses_event_error_unless_overridden(
+    event: dict[str, Any],
+) -> None:
+    handler = SnaglineAutogenHandler(_Collector(), "ep-1")
+    results = [{"name": "search"}, {"name": "fetch", "is_error": False}]
+    events = handler.observe({**event, "content": results})
+    assert [ev.error for ev in events] == [True, False]
+
+
 def test_autogen_handler_falls_back_to_agent_step() -> None:
     mon = _Collector()
     h = SnaglineAutogenHandler(mon, "ep-1")  # noqa: F821
