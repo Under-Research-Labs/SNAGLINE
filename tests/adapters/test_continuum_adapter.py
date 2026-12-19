@@ -365,6 +365,22 @@ def test_push_mode_for_live_tails() -> None:
     assert [e.step_id for e in monitor.events] == ["41"]
 
 
+@pytest.mark.parametrize("start_at_tail", [True, False])
+def test_first_poll_resumes_after_push(start_at_tail: bool) -> None:
+    pushed = make_action(2, "started")
+    storage = FakeStorage([make_perception(1), pushed])
+    monitor = RecordingMonitor()
+    adapter = ContinuumAdapter(monitor, storage, "run-1", start_at_tail=start_at_tail)
+
+    assert adapter.push(pushed)
+    storage.entries.append(make_action(3, "completed"))
+
+    assert adapter.poll() == 1
+    assert storage.read_calls[0]["after"] == 2
+    assert [e.step_id for e in monitor.events] == ["2", "3"]
+    assert adapter.poll() == 0
+
+
 def test_datetime_timestamps_accepted() -> None:
     entry = make_perception(1)
     entry.timestamp = datetime(2026, 8, 26, tzinfo=timezone.utc)

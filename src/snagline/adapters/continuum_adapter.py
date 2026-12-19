@@ -132,7 +132,8 @@ class ContinuumAdapter:
         start_at_tail: when True (default), the first :meth:`poll` starts at
             the log's current tail so you monitor live activity instead of
             replaying history. Set False to replay the whole run from
-            sequence 1.
+            sequence 1. If a prior :meth:`push` advanced the cursor, polling
+            resumes after that sequence in either mode.
     """
 
     def __init__(
@@ -151,7 +152,6 @@ class ContinuumAdapter:
         self._run_id = run_id
         self._clock = clock or time.time
         self._cursor = -1 if start_at_tail else 0
-        self._started = False
         #: action key -> epoch seconds of the observed claim, for latency pairing
         self._pending_claims: dict[str, float] = {}
         self._stop = threading.Event()
@@ -177,9 +177,8 @@ class ContinuumAdapter:
         Fail-open: any storage error is logged and swallowed; the caller's loop
         keeps running and the next poll retries.
         """
-        if not self._started:
+        if self._cursor < 0:
             self._seek_initial_cursor()
-            self._started = True
         try:
             entries = list(
                 self._storage.read_events(self._run_id, after_sequence=self._cursor)
@@ -302,7 +301,7 @@ class ContinuumAdapter:
             )
             self._cursor = 0
             return
-        self._cursor = max(tail, 0) if self._cursor < 0 else 0
+        self._cursor = max(tail, 0)
 
     def _perception(
         self, event_time: float, sequence: Any, payload: Mapping[str, Any]
