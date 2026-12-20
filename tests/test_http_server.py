@@ -1160,3 +1160,19 @@ def test_events_batch_with_a_bad_id_ingests_nothing() -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_drain_chunked_rest_pending_zero_does_not_eat_first_chunk_size():
+    """Issue #1136: pending=0 must not consume 2 bytes before reading the first chunk size."""
+    import io
+    from snagline.monitor import Monitor
+    from snagline.server.http_server import make_handler
+
+    Handler = make_handler(Monitor.default(sinks=[]), auth_token="secret")
+    h = object.__new__(Handler)
+    h.headers = {"Transfer-Encoding": "chunked"}
+    h.rfile = io.BytesIO(b"a\r\n0123456789\r\n0\r\n\r\n")
+
+    h._drain_chunked_rest(pending=0)
+    # Entire chunked body up to the terminating 0-chunk should be drained.
+    assert h.rfile.read() == b"\r\n"
