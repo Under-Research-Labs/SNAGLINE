@@ -622,10 +622,18 @@ class SecurityAuditLog:
                             f"Failed to write to audit log {self.log_path}: {err}"
                         ) from err
 
+            if not persisted:
+                # Fail-open: the caller keeps the decision, but the record never
+                # reached the disk, so it must not move the chain the next
+                # persisted record continues. Keeping it in `_records` would give
+                # the next record an index the log file does not hold, and
+                # verification would report a broken chain (#1137).
+                return record
+
             self._records.append(record)
             self._last_hash = record.entry_hash
 
-            if self.log_path and persisted:
+            if self.log_path:
                 self._refresh_manifest()
             return record
 

@@ -582,3 +582,31 @@ def test_audit_log_path_ending_in_manifest_suffix_is_rejected(tmp_path: Path):
     have its own witness collide with it (#780)."""
     with pytest.raises(ValueError, match="reserved for the manifest witness"):
         SecurityAuditLog(log_path=tmp_path / "audit.jsonl.manifest")
+
+
+def test_failed_write_in_fail_open_mode_does_not_advance_the_chain(
+    tmp_path: Path,
+) -> None:
+    """A record that never reached the disk must not move the chain (#1137).
+
+    With ``fail_closed=False`` the decision is still returned to the caller, but
+    the next record written after the failure continues from the last record the
+    file actually holds, so verification still passes.
+    """
+    blocker = tmp_path / "blocked"
+    blocker.write_text("not a dir", encoding="utf-8")
+    log = SecurityAuditLog(log_path=blocker / "audit.jsonl", fail_closed=False)
+
+    unpersisted = log.append("allow", "Bash", request_meta={"cmd": "ls"})
+    assert unpersisted.index == 0
+    assert log.records == []
+
+    log.log_path = tmp_path / "audit.jsonl"
+    persisted = log.append("deny", "Bash", request_meta={"cmd": "rm -rf /"})
+
+    assert persisted.index == 0
+    assert persisted.previous_hash == GENESIS_HASH
+    assert [r.index for r in log.records] == [0]
+
+    ok, reason = verify_audit_log_file(tmp_path / "audit.jsonl")
+    assert ok, reason
