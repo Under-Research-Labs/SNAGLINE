@@ -49,6 +49,12 @@ ACTION_MAP: dict[str, str] = {
 
 RESOURCE_KEYS = ("command", "path", "file_path", "uri", "url", "file", "target")
 
+ACTION_RESOURCE_KEYS: dict[str, tuple[str, ...]] = {
+    "read": ("file_path", "path", "file", "uri", "url", "target"),
+    "write": ("file_path", "path", "file", "uri", "url", "target"),
+    "execute": ("command", "target", "path", "file_path", "file"),
+}
+
 
 @dataclass
 class McpToolRequest:
@@ -64,9 +70,10 @@ class McpToolRequest:
         lower_name = self.name.lower().replace("-", "_")
         action = ACTION_MAP.get(lower_name, "unknown")
 
-        # Extract primary resource string from arguments
+        # Extract primary resource string from arguments, scoped by normalized action
         resource: str | None = None
-        for key in RESOURCE_KEYS:
+        candidate_keys = ACTION_RESOURCE_KEYS.get(action, RESOURCE_KEYS)
+        for key in candidate_keys:
             if key in self.arguments and isinstance(self.arguments[key], str):
                 resource = self.arguments[key]
                 break
