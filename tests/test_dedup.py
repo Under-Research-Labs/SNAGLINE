@@ -66,3 +66,15 @@ print(json.dumps({"iteration": list(values), "serialized": _serialize({"values":
         results.append(json.loads(output))
     assert results[0]["iteration"] != results[1]["iteration"]
     assert results[0]["serialized"] == results[1]["serialized"]
+
+
+def test_memoryview_and_exception_arguments_are_stable() -> None:
+    dedup = EventDeduplicator()
+    assert not dedup.is_duplicate({"data": memoryview(b"same")})
+    assert dedup.is_duplicate({"data": memoryview(b"same")})
+    assert not dedup.is_duplicate({"data": memoryview(b"different")})
+
+    assert not dedup.is_duplicate({"error": ValueError(1, 2)})
+    assert dedup.is_duplicate({"error": ValueError(1, 2)})
+    # These have the same str() but different argument tuples.
+    assert not dedup.is_duplicate({"error": ValueError("(1, 2)")})

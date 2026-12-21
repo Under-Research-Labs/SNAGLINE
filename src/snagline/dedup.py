@@ -37,6 +37,15 @@ def _normalize(value: Any) -> Any:
         return ("set", sorted((_normalize(item) for item in value), key=json.dumps))
     if isinstance(value, (bytes, bytearray)):
         return ("bytes", value.hex())
+    if isinstance(value, memoryview):
+        return ("memoryview", value.tobytes().hex())
+    if isinstance(value, BaseException):
+        return (
+            "exception",
+            type(value).__module__,
+            type(value).__qualname__,
+            _normalize(value.args),
+        )
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     return ("object", type(value).__module__, type(value).__qualname__, str(value))
