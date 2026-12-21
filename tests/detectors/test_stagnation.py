@@ -454,6 +454,12 @@ def test_stagnation_detector_rejects_bad_window_size(bad_window: Any) -> None:
         StagnationDetector(window_size=bad_window)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("bad_patience", [True, False, 1.5, "2"])
+def test_stagnation_detector_rejects_bad_patience(bad_patience: Any) -> None:
+    with pytest.raises(ValueError, match=r"patience must be an integer"):
+        StagnationDetector(patience=bad_patience)  # type: ignore[arg-type]
+
+
 def test_stagnation_detector_accepts_valid_knobs() -> None:
     d = StagnationDetector(window_size=5, min_novelty=0.5)
     assert d.window_size == 5

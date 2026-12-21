@@ -129,6 +129,10 @@ class StagnationDetector:
             raise ValueError(
                 f"window_size must be an integer >= 1, got {window_size!r}"
             )
+        if patience is not None and (
+            isinstance(patience, bool) or not isinstance(patience, int)
+        ):
+            raise ValueError(f"patience must be an integer >= 1, got {patience!r}")
         if self.window_size < 1:
             raise ValueError("window_size must be >= 1")
         # Mirrors Config._validated_stagnation (issue #132): 0.0 would make the
