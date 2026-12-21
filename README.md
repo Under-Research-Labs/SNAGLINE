@@ -80,7 +80,7 @@ Run these commands from the repository root. Start with the first three examples
 
 | Example | What to look for | Command |
 |---|---|---|
-| [Raw loop](examples/raw_loop_example.py) | Compare a retry loop, cascading errors and a latency spike with a clean run using `--healthy`. | `PYTHONPATH=src python3 examples/raw_loop_example.py` |
+| [Raw loop](examples/raw_loop_example.py) | Compare a retry loop, cascading errors and a latency spike with a clean run using `--healthy`. | `PYTHONPATH=src python3 examples/raw_loop_example.py`<br>`PYTHONPATH=src python3 examples/raw_loop_example.py --healthy` |
 | [Offline replay](examples/replay_offline_trajectory.py) | Replay a synthetic trajectory and inspect the risk summary. | `PYTHONPATH=src python3 examples/replay_offline_trajectory.py` |
 | [Baseline to monitor](examples/baseline_to_monitor.py) | Fit a baseline on healthy steps, then compare healthy and drifting episodes. | `PYTHONPATH=src python3 examples/baseline_to_monitor.py` |
 | [LangChain callbacks](examples/langchain_example.py) | Watch repeated prompts to a fake model trigger loop detection. | `PYTHONPATH=src python3 examples/langchain_example.py` |
