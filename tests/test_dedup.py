@@ -39,6 +39,30 @@ def test_tag_shaped_json_does_not_hide_distinct_values() -> None:
     dedup = EventDeduplicator()
     assert not dedup.is_duplicate({"value": b"data"})
     assert not dedup.is_duplicate({"value": {"$bytes": "64617461"}})
+    assert not dedup.is_duplicate({"value": ["bytes", "64617461"]})
     # Both events here need non-JSON handling, even after replacing the set.
     assert not dedup.is_duplicate({"file": Path("log"), "tags": {1, 2}})
     assert not dedup.is_duplicate({"file": Path("log"), "tags": {"$set": ["1", "2"]}})
+
+
+def test_set_fingerprint_is_stable_across_python_hash_seeds() -> None:
+    import json
+    import os
+    import subprocess
+    import sys
+
+    script = """
+import json
+from snagline.dedup import _serialize
+values = {"red", "blue", "green", "yellow", "orange", "violet", "black", "white"}
+print(json.dumps({"iteration": list(values), "serialized": _serialize({"values": values})}))
+"""
+    results = []
+    for seed in ("1", "2"):
+        env = {**os.environ, "PYTHONHASHSEED": seed}
+        output = subprocess.check_output(
+            [sys.executable, "-c", script], env=env, text=True
+        )
+        results.append(json.loads(output))
+    assert results[0]["iteration"] != results[1]["iteration"]
+    assert results[0]["serialized"] == results[1]["serialized"]
