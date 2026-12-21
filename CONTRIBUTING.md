@@ -86,9 +86,12 @@ python -m pytest tests/sinks/test_logging_sink.py -q --no-cov
 Run `python -m pytest tests/ -q` with coverage enabled before submitting a change.
 
 **An adapter reports unexpected time gaps.** Detectors compare consecutive
-timestamps. For live events use the same monotonic clock as the built-in adapters.
-Mixing wall-clock seconds from `time.time()` with monotonic readings makes the
-elapsed time meaningless. Keep replayed timestamps in their original time domain.
+timestamps. Within an episode, put all timestamps in one clock domain before
+ingestion. Built-in live adapters use a monotonic clock, while the CONTINUUM
+adapter uses epoch timestamps. Replayed events retain their recorded clock; when
+combining them with live or CONTINUUM events, rebase the streams to a common
+time axis and preserve their relative intervals. Mixing domains can cause the
+monitor to re-anchor or ignore out-of-order values, hiding gaps and budgets.
 
 ```python
 from snagline.events import StepEvent, step_clock
