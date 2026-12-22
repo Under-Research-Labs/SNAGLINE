@@ -752,3 +752,47 @@ def test_complete_write_that_fails_on_close_cuts_the_line_back(
     assert log_file.read_bytes() == before
     ok, reason = verify_audit_log_file(log_file)
     assert ok, reason
+
+
+def test_complete_write_then_close_failure_in_fail_closed_mode_cuts_it_back(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Fail-closed raises on a close failure, and the fully written line still
+    has to come back out: the chain never counted it, so a log that keeps it
+    fails verification (#1137)."""
+    import builtins
+
+    log_file = tmp_path / "audit.jsonl"
+    log = SecurityAuditLog(log_path=log_file, fail_closed=True)
+    log.append("allow", "Read")
+    before = log_file.read_bytes()
+
+    real_open = builtins.open
+
+    class FailingClose:
+        def __init__(self, handle):
+            self._handle = handle
+
+        def __enter__(self):
+            self._handle.__enter__()
+            return self
+
+        def __exit__(self, *exc_info):
+            self._handle.__exit__(*exc_info)
+            raise OSError(5, "Input/output error")
+
+        def write(self, text):
+            return self._handle.write(text)
+
+    def failing_open(path, *args, **kwargs):
+        handle = real_open(path, *args, **kwargs)
+        return FailingClose(handle) if Path(path) == log_file else handle
+
+    monkeypatch.setattr(builtins, "open", failing_open)
+    with pytest.raises(AuditLogError, match="Failed to write to audit log"):
+        log.append("deny", "Bash")
+    monkeypatch.undo()
+
+    assert log_file.read_bytes() == before
+    ok, reason = verify_audit_log_file(log_file)
+    assert ok, reason
