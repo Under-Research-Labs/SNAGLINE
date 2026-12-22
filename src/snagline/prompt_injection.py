@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import codecs
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -79,6 +79,31 @@ class PromptInjectionConfig:
                 f"invalid min_severity {self.min_severity!r}; "
                 f"must be one of {sorted(SEVERITY_ORDER)}"
             )
+        if isinstance(self.disabled_rules, (str, bytes, bytearray)) or not isinstance(
+            self.disabled_rules, Collection
+        ):
+            raise ValueError(
+                "invalid disabled_rules; must be a collection of rule ids, "
+                f"got {type(self.disabled_rules).__name__}"
+            )
+        valid_ids = set(BUILTIN_RULE_IDS)
+        if isinstance(self.custom_patterns, Collection) and not isinstance(
+            self.custom_patterns, (str, bytes, bytearray)
+        ):
+            for pattern in self.custom_patterns:
+                if (
+                    isinstance(pattern, (tuple, list))
+                    and len(pattern) >= 1
+                    and isinstance(pattern[0], str)
+                    and pattern[0]
+                ):
+                    valid_ids.add(pattern[0])
+        unknown = set(self.disabled_rules) - valid_ids
+        if unknown:
+            raise ValueError(
+                f"invalid disabled_rules ids {sorted(unknown, key=str)}; "
+                f"known ids are {sorted(valid_ids)}"
+            )
 
 
 DEFAULT_PATTERNS: list[tuple[str, InjectionSeverity, str, str]] = [
@@ -113,6 +138,10 @@ DEFAULT_PATTERNS: list[tuple[str, InjectionSeverity, str, str]] = [
         "Directive attempting to bypass authorization gates or force tool execution",
     ),
 ]
+
+BUILTIN_RULE_IDS: frozenset[str] = frozenset(
+    rule_id for rule_id, _, _, _ in DEFAULT_PATTERNS
+)
 
 
 def inspect_text(
