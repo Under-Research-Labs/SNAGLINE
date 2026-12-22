@@ -1392,6 +1392,7 @@ def make_handler(
                 except ValueError:
                     return  # broken framing: nothing more to drain usefully
                 if size <= 0:
+                    self._drain_chunked_trailer()
                     return  # terminating (or malformed) chunk: stream is done
                 # Never act on a size line claiming more than the whole drain
                 # budget: the frame is already over-cap, and a size parsed out
