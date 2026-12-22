@@ -212,3 +212,26 @@ def test_mcp_tool_request_execute_prefers_command():
     ).to_tool_request()
     assert req.action == "execute"
     assert req.resource == "ls -la"
+
+
+def test_mcp_tool_request_execute_keeps_fallback_keys():
+    """Execute tools do not lose URI, URL, path or target fallbacks."""
+    cases = [
+        ({"uri": "s3://bucket/run"}, "s3://bucket/run"),
+        ({"url": "https://example.test/run"}, "https://example.test/run"),
+        ({"path": "/etc/passwd", "target": "benign"}, "/etc/passwd"),
+    ]
+    for arguments, expected in cases:
+        req = McpToolRequest(name="bash", arguments=arguments).to_tool_request()
+        assert req.action == "execute"
+        assert req.resource == expected
+
+
+def test_mcp_tool_request_read_keeps_uri_before_file():
+    """A protected URI is not shadowed by a benign file path on read/write."""
+    for tool_name in ("read_file", "write_file"):
+        req = McpToolRequest(
+            name=tool_name,
+            arguments={"uri": "/etc/passwd", "file": "/tmp/benign"},
+        ).to_tool_request()
+        assert req.resource == "/etc/passwd"

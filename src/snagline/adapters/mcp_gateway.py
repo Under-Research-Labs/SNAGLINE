@@ -50,9 +50,11 @@ ACTION_MAP: dict[str, str] = {
 RESOURCE_KEYS = ("command", "path", "file_path", "uri", "url", "file", "target")
 
 ACTION_RESOURCE_KEYS: dict[str, tuple[str, ...]] = {
-    "read": ("file_path", "path", "file", "uri", "url", "target"),
-    "write": ("file_path", "path", "file", "uri", "url", "target"),
-    "execute": ("command", "target", "path", "file_path", "file"),
+    "read": ("file_path", "path", "uri", "url", "file", "target"),
+    "write": ("file_path", "path", "uri", "url", "file", "target"),
+    # Execute tools keep the original fallback order: command first, then the
+    # same path, URI, file and target keys the unscoped list has always used.
+    "execute": RESOURCE_KEYS,
 }
 
 
