@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import codecs
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -79,6 +79,52 @@ class PromptInjectionConfig:
                 f"invalid min_severity {self.min_severity!r}; "
                 f"must be one of {sorted(SEVERITY_ORDER)}"
             )
+        if isinstance(self.custom_patterns, (str, bytes, bytearray)) or not isinstance(
+            self.custom_patterns, Sequence
+        ):
+            raise ValueError(
+                "invalid custom_patterns; must be a sequence of "
+                "(rule_id, severity, pattern, reason) 4-tuples, "
+                f"got {type(self.custom_patterns).__name__}"
+            )
+        for idx, entry in enumerate(self.custom_patterns):
+            if (
+                isinstance(entry, (str, bytes, bytearray))
+                or not isinstance(entry, (tuple, list))
+                or len(entry) != 4
+            ):
+                raise ValueError(
+                    f"invalid custom_patterns[{idx}]; expected a 4-tuple "
+                    "(rule_id, severity, pattern, reason)"
+                )
+            rule_id, severity, regex_str, reason = entry
+            if not isinstance(rule_id, str) or not rule_id.strip():
+                raise ValueError(
+                    f"invalid custom_patterns[{idx}] rule_id {rule_id!r}; "
+                    "must be a non-empty string"
+                )
+            if not isinstance(severity, str) or severity not in SEVERITY_ORDER:
+                raise ValueError(
+                    f"invalid custom_patterns[{idx}] severity {severity!r} "
+                    f"for rule {rule_id!r}; must be one of {sorted(SEVERITY_ORDER)}"
+                )
+            if not isinstance(regex_str, str):
+                raise ValueError(
+                    f"invalid custom_patterns[{idx}] regex for rule {rule_id!r}; "
+                    f"must be a string, got {type(regex_str).__name__}"
+                )
+            try:
+                re.compile(regex_str)
+            except re.error as exc:
+                raise ValueError(
+                    f"invalid custom_patterns[{idx}] regex {regex_str!r} "
+                    f"for rule {rule_id!r}: {exc}"
+                ) from exc
+            if not isinstance(reason, str):
+                raise ValueError(
+                    f"invalid custom_patterns[{idx}] reason for rule {rule_id!r}; "
+                    f"must be a string, got {type(reason).__name__}"
+                )
 
 
 DEFAULT_PATTERNS: list[tuple[str, InjectionSeverity, str, str]] = [
