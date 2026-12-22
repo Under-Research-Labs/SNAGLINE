@@ -22,7 +22,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import PurePath
 from typing import Any
+
+
+def _buffer_digest(value: bytes | bytearray | memoryview) -> str:
+    """Hash binary content without building a hexadecimal copy of it."""
+    if not isinstance(value, memoryview) or value.c_contiguous:
+        return hashlib.sha256(value).hexdigest()
+
+    digest = hashlib.sha256()
+    if value.nbytes:
+        # A non-contiguous view must copy its logical bytes. Slice along the
+        # first axis to limit each copy to 64 KiB or one row, whichever is larger.
+        row_size = value.nbytes // len(value)
+        rows = max(1, (64 * 1024) // row_size)
+        for start in range(0, len(value), rows):
+            digest.update(value[start : start + rows].tobytes())
+    return digest.hexdigest()
 
 
 def _normalize(value: Any) -> Any:
@@ -36,9 +53,11 @@ def _normalize(value: Any) -> Any:
         # Mixed element types may not be directly comparable.
         return ("set", sorted((_normalize(item) for item in value), key=json.dumps))
     if isinstance(value, (bytes, bytearray)):
-        return ("bytes", value.hex())
+        return ("bytes", _buffer_digest(value))
     if isinstance(value, memoryview):
-        return ("memoryview", value.tobytes().hex())
+        return ("memoryview", _buffer_digest(value))
+    if isinstance(value, PurePath):
+        return ("path", type(value).__module__, type(value).__qualname__, str(value))
     if isinstance(value, BaseException):
         return (
             "exception",
@@ -48,7 +67,7 @@ def _normalize(value: Any) -> Any:
         )
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
-    return ("object", type(value).__module__, type(value).__qualname__, str(value))
+    raise TypeError(f"unsupported payload type: {type(value).__qualname__}")
 
 
 def _serialize(value: Any) -> str:
@@ -60,14 +79,24 @@ def _serialize(value: Any) -> str:
 
 
 class EventDeduplicator:
-    """In-memory payload deduplication filter."""
+    """In-memory payload deduplication filter.
+
+    Fingerprints cover JSON values, sets, binary data, paths and exceptions
+    with supported arguments. Opaque objects and cyclic payloads pass through
+    without caching a fingerprint. Their equivalence cannot be inferred safely
+    from their string representation.
+    """
 
     def __init__(self) -> None:
         self._seen_hashes: set[str] = set()
 
     def is_duplicate(self, payload: Any) -> bool:
         """Check if payload digest has already been observed."""
-        normalized = _serialize(payload)
+        try:
+            normalized = _serialize(payload)
+        except (TypeError, ValueError, RecursionError):
+            # Forward payloads that cannot be fingerprinted safely.
+            return False
         h = hashlib.sha256(normalized.encode()).hexdigest()
         if h in self._seen_hashes:
             return True
