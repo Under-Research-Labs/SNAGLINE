@@ -51,6 +51,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Literal
 
 from snagline.events import make_signature
@@ -145,13 +146,14 @@ class ShellThreatConfig:
                     f"invalid extra_rule_ids element {rule_id!r}; "
                     "must be a non-empty string"
                 )
-        valid_ids = BUILTIN_RULE_IDS | frozenset(self.extra_rule_ids)
+        frozen_extra = frozenset(self.extra_rule_ids)
+        valid_ids = BUILTIN_RULE_IDS | frozen_extra
         for label, ids in (
             ("enabled_rules", self.enabled_rules),
             ("disabled_rules", self.disabled_rules),
-            ("severity_overrides", frozenset(self.severity_overrides)),
+            ("severity_overrides", self.severity_overrides),
         ):
-            if ids is None:
+            if ids is None and label == "enabled_rules":
                 continue
             if isinstance(ids, (str, bytes, bytearray)) or not isinstance(
                 ids, Collection
@@ -160,12 +162,28 @@ class ShellThreatConfig:
                     f"invalid {label}; must be a collection of rule ids, "
                     f"got {type(ids).__name__}"
                 )
-            unknown = set(ids) - valid_ids
+            unknown = [
+                rule_id
+                for rule_id in ids
+                if not isinstance(rule_id, str) or rule_id not in valid_ids
+            ]
             if unknown:
                 raise ValueError(
                     f"invalid {label} ids {sorted(unknown, key=str)}; "
                     f"known ids are {sorted(valid_ids)}"
                 )
+        object.__setattr__(self, "extra_rule_ids", frozen_extra)
+        object.__setattr__(
+            self,
+            "enabled_rules",
+            None if self.enabled_rules is None else frozenset(self.enabled_rules),
+        )
+        object.__setattr__(self, "disabled_rules", frozenset(self.disabled_rules))
+        object.__setattr__(
+            self,
+            "severity_overrides",
+            MappingProxyType(dict(self.severity_overrides)),
+        )
 
 
 # ---------------------------------------------------------------------------
