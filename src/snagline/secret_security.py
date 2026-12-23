@@ -500,6 +500,10 @@ def inspect_tool_input(
     extra_rules: Sequence[tuple[str, SecretRuleFn]] = (),
 ) -> tuple[SecretFinding, ...]:
     """Recursively scan string values inside ``tool_input`` for exposed secrets."""
+    if not isinstance(tool_input, Mapping):
+        raise ValueError(
+            f"tool_input must be a mapping; got {type(tool_input).__name__}"
+        )"""
 
     cfg = config or SecretSecurityConfig()
     findings: list[SecretFinding] = []
