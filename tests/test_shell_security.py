@@ -19,6 +19,7 @@ from snagline.shell_security import (
     ShellFinding,
     ShellThreatConfig,
     as_authorize_rule,
+    findings_at_or_above,
     inspect_command,
     is_shell_request,
     rule_chaining,
@@ -610,3 +611,10 @@ def test_shell_threat_config_hardening_issue_1157() -> None:
     assert cfg.extra_rule_ids == frozenset({"custom_rule"})
     with pytest.raises(TypeError):
         cfg.severity_overrides["destructive_command"] = "critical"  # type: ignore[index]
+
+
+def test_findings_at_or_above_rejects_unknown_minimum() -> None:
+    with pytest.raises(ValueError, match="invalid minimum 'bogus'") as excinfo:
+        findings_at_or_above((), "bogus")  # type: ignore[arg-type]
+    for severity in ("critical", "info", "warning"):
+        assert severity in str(excinfo.value)

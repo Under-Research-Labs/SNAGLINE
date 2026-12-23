@@ -333,6 +333,13 @@ def test_strongest_severity_and_filter() -> None:
     assert above_warning == (f2,)
 
 
+def test_findings_at_or_above_rejects_unknown_minimum() -> None:
+    with pytest.raises(ValueError, match="invalid minimum 'bogus'") as excinfo:
+        findings_at_or_above((), "bogus")  # type: ignore[arg-type]
+    for severity in ("critical", "info", "warning"):
+        assert severity in str(excinfo.value)
+
+
 # ---------------------------------------------------------------------------
 # Authorize rule integration
 # ---------------------------------------------------------------------------
