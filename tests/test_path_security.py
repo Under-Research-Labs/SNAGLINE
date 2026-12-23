@@ -627,5 +627,5 @@ def test_config_rejects_bare_string_or_bytes_for_sequence_fields(
     field: str, value: object
 ) -> None:
     """Issue #1159: a bare string must not become per-character rules."""
-    with pytest.raises(TypeError, match=field):
+    with pytest.raises(ValueError, match=field):
         PathSecurityConfig(**{field: value})  # type: ignore[arg-type]

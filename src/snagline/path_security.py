@@ -155,7 +155,7 @@ class PathSecurityConfig:
     def __post_init__(self) -> None:
         for _field in ("allowed_roots", "denied_paths", "denied_patterns"):
             if isinstance(getattr(self, _field), (str, bytes)):
-                raise TypeError(
+                raise ValueError(
                     f"{_field} must be a sequence of strings, not a bare string"
                 )
         _check_base_dir(self.base_dir)
