@@ -1,3 +1,4 @@
+# Copyright 2026 SNAGLINE contributors
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -318,7 +319,7 @@ def inspect_tool_input(
     config: PromptInjectionConfig | None = None,
 ) -> list[PromptInjectionFinding]:
     """Recursively scan tool input parameters for prompt injection indicators."""
-    if not tool_input or not isinstance(tool_input, Mapping):
+    if not tool_input:
         return []
 
     cfg = config or PromptInjectionConfig()
