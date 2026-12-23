@@ -385,3 +385,27 @@ def test_evaluate_rejects_invalid_tool_name_and_action() -> None:
         engine.evaluate("   ")
     with pytest.raises(ValueError, match="action must be a string"):
         engine.evaluate("Read", action=123)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+def test_security_scoring_rejects_blank_tool_sensitivity_keys(blank):
+    """A blank key can never match a tool name (#1199)."""
+    with pytest.raises(
+        ValueError, match="tool_sensitivities keys must be non-empty"
+    ) as excinfo:
+        SecurityScoringEngine(tool_sensitivities={blank: 10})
+    assert repr(blank) in str(excinfo.value)
+
+
+def test_security_scoring_strips_tool_sensitivity_keys():
+    """Keys get the same strip and lower-case as tool_name and action (#1199)."""
+    engine = SecurityScoringEngine(tool_sensitivities={"  Custom_Deploy ": 45})
+    assert " " not in "".join(engine.tool_sensitivities)
+
+    by_name = engine.evaluate("custom_deploy")
+    assert by_name.factors[0].name == "tool_sensitivity"
+    assert by_name.score == 45.0
+
+    by_action = engine.evaluate("my_tool", action="custom_deploy")
+    assert by_action.factors[0].name == "tool_sensitivity"
+    assert by_action.score == 45.0
