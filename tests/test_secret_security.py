@@ -874,3 +874,12 @@ def test_redact_rejects_non_string_mask() -> None:
         redact_secrets("AKIA" + "IOSFODNN7EXAMPLE", mask=123)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="mask must be a string; got int"):
         redact_mapping({"k": "AKIA" + "IOSFODNN7EXAMPLE"}, mask=123)  # type: ignore[arg-type]
+
+@pytest.mark.parametrize("bad_input", [["x"], "x", b"x", None])
+def test_inspect_tool_input_rejects_non_mapping_1195(bad_input: object) -> None:
+    with pytest.raises(ValueError, match="tool_input"):
+        inspect_tool_input(bad_input)  # type: ignore[arg-type]
+
+
+
+
