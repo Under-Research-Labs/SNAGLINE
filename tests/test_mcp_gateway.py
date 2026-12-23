@@ -260,3 +260,18 @@ def test_mcp_tool_request_accepts_valid_name_and_arguments_issue_1162() -> None:
     req = McpToolRequest(" Bash ", {"command": "ls"}).to_tool_request()
     assert req.tool_name == " Bash "
     assert req.tool_input == {"command": "ls"}
+
+
+def test_mcp_tool_schema_requires_non_blank_name_issue_1162() -> None:
+    """Issue #1162 review: exported schema rejects empty and whitespace-only names."""
+    import re
+
+    schema = get_mcp_eval_tool_schema()
+    name_schema = schema["inputSchema"]["properties"]["name"]
+    assert name_schema["type"] == "string"
+    assert name_schema["minLength"] == 1
+    pattern = re.compile(name_schema["pattern"])
+    for blank in ("", "   ", "\t\n"):
+        assert pattern.search(blank) is None
+    for valid in ("read_file", " Bash "):
+        assert pattern.search(valid) is not None

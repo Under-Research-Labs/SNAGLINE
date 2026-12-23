@@ -206,6 +206,8 @@ def get_mcp_eval_tool_schema() -> dict[str, Any]:
             "properties": {
                 "name": {
                     "type": "string",
+                    "minLength": 1,
+                    "pattern": r"\S",
                     "description": "Target tool name to evaluate",
                 },
                 "arguments": {
