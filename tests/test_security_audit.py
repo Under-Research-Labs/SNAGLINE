@@ -95,7 +95,7 @@ def test_audit_record_from_dict_rejects_wrong_typed_fields(field, value):
 
 def test_audit_record_from_dict_rejects_non_object_line():
     with pytest.raises(ValueError, match="JSON object"):
-        AuditRecord.from_dict(["index", 0])
+        AuditRecord.from_dict(["index", 0])  # type: ignore[arg-type]
 
 
 def test_verify_audit_log_file_rejects_malformed_record_fields(tmp_path: Path):
