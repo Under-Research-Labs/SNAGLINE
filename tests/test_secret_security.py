@@ -806,7 +806,7 @@ def test_secret_security_config_accepts_builtin_and_extra_rule_ids_issue_1158() 
         disabled_rules=frozenset({"slack_token"}),
         severity_overrides={"aws_access_key": "info"},
     )
-    findings = inspect_text("AKIAABCDEFGHIJKLMNOP", cfg)
+    findings = inspect_text("AKIA" + "Q" * 16, cfg)
     assert [f.rule_id for f in findings] == ["aws_access_key"]
     assert findings[0].severity == "info"
 
@@ -832,3 +832,37 @@ def test_secret_security_config_accepts_builtin_and_extra_rule_ids_issue_1158() 
             enabled_rules=frozenset({"custom_rule_typo"}),
             extra_rule_ids=frozenset({"custom_rule"}),
         )
+
+
+def test_secret_security_config_hardening_issue_1158() -> None:
+    """Issue #1158 review hardening: None disabled_rules, unhashable ids, immutability."""
+    with pytest.raises(ValueError, match="invalid disabled_rules"):
+        SecretSecurityConfig(disabled_rules=None)  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="invalid enabled_rules ids"):
+        SecretSecurityConfig(enabled_rules=[["aws_access_key"]])  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="invalid disabled_rules ids"):
+        SecretSecurityConfig(disabled_rules=[{"k": "v"}])  # type: ignore[arg-type]
+
+    enabled = {"aws_access_key"}
+    disabled = {"slack_token"}
+    overrides: dict[str, str] = {"aws_access_key": "info"}
+    extras = {"custom_rule"}
+    cfg = SecretSecurityConfig(
+        enabled_rules=enabled,  # type: ignore[arg-type]
+        disabled_rules=disabled,  # type: ignore[arg-type]
+        severity_overrides=overrides,  # type: ignore[arg-type]
+        extra_rule_ids=extras,  # type: ignore[arg-type]
+    )
+    enabled.clear()
+    disabled.add("aws_access_key")
+    overrides["aws_access_key"] = "bogus"
+    extras.clear()
+
+    assert cfg.enabled_rules == frozenset({"aws_access_key"})
+    assert cfg.disabled_rules == frozenset({"slack_token"})
+    assert cfg.severity_overrides == {"aws_access_key": "info"}
+    assert cfg.extra_rule_ids == frozenset({"custom_rule"})
+    with pytest.raises(TypeError):
+        cfg.severity_overrides["aws_access_key"] = "critical"  # type: ignore[index]
