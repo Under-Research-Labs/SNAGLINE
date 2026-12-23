@@ -468,7 +468,9 @@ def test_empty_or_whitespace_allowed_roots_rejected() -> None:
 
 def test_reject_blank_or_whitespace_tool_names() -> None:
     for field in ("allowed_tools", "denied_tools", "ask_tools"):
-        with pytest.raises(PolicyValidationError, match="empty or whitespace-only entry"):
+        with pytest.raises(
+            PolicyValidationError, match="empty or whitespace-only entry"
+        ):
             validate_policy_dict({field: ["   "]})
     with pytest.raises(PolicyValidationError, match="empty or whitespace-only entry"):
         validate_policy_dict({"agent_rules": {"a": {"allowed_tools": [""]}}})
