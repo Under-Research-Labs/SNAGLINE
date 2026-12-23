@@ -68,6 +68,13 @@ def evaluate_request(
     if not tool_name:
         raise ValueError("tool_name is required for security evaluation")
 
+    # A non-mapping leaks a raw dict() TypeError/ValueError that does not
+    # name the field; reject it up front (issue #1161).
+    if tool_input is not None and not isinstance(tool_input, Mapping):
+        raise ValueError(
+            f"tool_input must be a mapping; got {type(tool_input).__name__}"
+        )
+
     input_map = dict(tool_input or {})
     res_str = str(resource) if resource is not None else None
 
