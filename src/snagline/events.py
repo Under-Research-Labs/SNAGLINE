@@ -340,6 +340,15 @@ def stable_signature_text(value: Any, *, preserve_keys: bool = False) -> str:
     )
 
 
+def sanitize_optional_string(value: Any) -> str | None:
+    """Return a valid optional string value, or ``None`` for anything else.
+
+    Adapter boundaries use this so host-supplied telemetry cannot raise out of
+    monitoring while ``StepEvent`` itself stays strict (issue #1189).
+    """
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def step_clock() -> float:
     """The canonical clock for ``StepEvent.timestamp`` (issue #532).
 
