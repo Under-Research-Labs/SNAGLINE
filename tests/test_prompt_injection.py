@@ -296,3 +296,22 @@ def test_valid_custom_patterns_still_match_issue_1156() -> None:
     assert findings[0].rule_id == "custom_secret"
     assert findings[0].severity == "high"
     assert findings[0].reason == "Custom secret leak"
+
+
+def test_custom_patterns_overflow_and_immutability_issue_1156() -> None:
+    """Issue #1156 review: OverflowError regex and post-construction mutation are blocked."""
+    with pytest.raises(ValueError, match="regex"):
+        PromptInjectionConfig(
+            custom_patterns=[("custom", "high", r"a{99999999999999999999}", "bad")]
+        )
+
+    entry = ["custom_secret", "high", r"secret_code", "Custom"]
+    patterns = [entry]
+    cfg = PromptInjectionConfig(custom_patterns=patterns)  # type: ignore[arg-type]
+    entry[1] = "bogus"
+    patterns.append(["broken", "bad", "[", "bad"])  # type: ignore[arg-type]
+
+    assert isinstance(cfg.custom_patterns, tuple)
+    assert cfg.custom_patterns == (("custom_secret", "high", r"secret_code", "Custom"),)
+    with pytest.raises(ValueError, match="invalid custom_patterns"):
+        cfg.custom_patterns = [("broken",)]  # type: ignore[list-item]
