@@ -675,6 +675,10 @@ def findings_at_or_above(
     minimum: SecretSeverity,
 ) -> tuple[SecretFinding, ...]:
     """Filter findings to those at least as severe as ``minimum``."""
+    if minimum not in _SEVERITY_RANK:
+        raise ValueError(
+            f"invalid minimum {minimum!r}; must be one of {sorted(_SEVERITY_RANK)}"
+        )
     floor = _SEVERITY_RANK[minimum]
     return tuple(f for f in findings if _SEVERITY_RANK[f.severity] >= floor)
 
