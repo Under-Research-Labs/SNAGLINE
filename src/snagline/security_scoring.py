@@ -200,7 +200,14 @@ class SecurityScoringEngine:
                     raise ValueError(
                         f"tool_sensitivities keys must be strings; got {k!r}"
                     )
-                self.tool_sensitivities[k.lower()] = _validate_sensitivity(
+                # Same form evaluate() gives tool_name and action, so the key can match.
+                name = k.strip().lower()
+                if not name:
+                    raise ValueError(
+                        "tool_sensitivities keys must be non-empty, "
+                        f"non-whitespace strings; got {k!r}"
+                    )
+                self.tool_sensitivities[name] = _validate_sensitivity(
                     v, f"tool_sensitivities[{k!r}]"
                 )
 
