@@ -866,3 +866,11 @@ def test_secret_security_config_hardening_issue_1158() -> None:
     assert cfg.extra_rule_ids == frozenset({"custom_rule"})
     with pytest.raises(TypeError):
         cfg.severity_overrides["aws_access_key"] = "critical"  # type: ignore[index]
+
+
+def test_redact_rejects_non_string_mask() -> None:
+    with pytest.raises(ValueError, match="mask must be a string; got int"):
+        # Split the sample key so secret scanners do not flag the test source.
+        redact_secrets("AKIA" + "IOSFODNN7EXAMPLE", mask=123)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="mask must be a string; got int"):
+        redact_mapping({"k": "AKIA" + "IOSFODNN7EXAMPLE"}, mask=123)  # type: ignore[arg-type]
