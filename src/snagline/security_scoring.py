@@ -200,7 +200,16 @@ class SecurityScoringEngine:
                     raise ValueError(
                         f"tool_sensitivities keys must be strings; got {k!r}"
                     )
-                self.tool_sensitivities[k.lower()] = _validate_sensitivity(
+                # evaluate() looks up tool_name.strip().lower(), so store the
+                # same form. A blank key could never match and would silently
+                # leave the tool on the unknown-tool penalty (#1199).
+                normalized = k.strip().lower()
+                if not normalized:
+                    raise ValueError(
+                        "tool_sensitivities keys must be non-empty, "
+                        f"non-whitespace strings; got {k!r}"
+                    )
+                self.tool_sensitivities[normalized] = _validate_sensitivity(
                     v, f"tool_sensitivities[{k!r}]"
                 )
 
