@@ -364,6 +364,13 @@ def test_security_scoring_normalizes_padded_tool_names():
     assert engine.evaluate("deploy").score == 12.0
 
 
+def test_security_scoring_rejects_duplicate_normalized_tool_names():
+    # " Deploy " and "deploy" are the same key after normalization, so the
+    # second value would silently overwrite the first.
+    with pytest.raises(ValueError, match="must be unique after"):
+        SecurityScoringEngine(tool_sensitivities={" Deploy ": 90, "deploy": 5})
+
+
 def test_security_scoring_keeps_numeric_sensitivities_working():
     engine = SecurityScoringEngine(
         tool_sensitivities={

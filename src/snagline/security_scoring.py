@@ -195,6 +195,7 @@ class SecurityScoringEngine:
                 f"got {type(tool_sensitivities).__name__}"
             )
         if tool_sensitivities:
+            seen: set[str] = set()
             for k, v in tool_sensitivities.items():
                 if not isinstance(k, str):
                     raise ValueError(
@@ -209,6 +210,16 @@ class SecurityScoringEngine:
                         "tool_sensitivities keys must be non-empty, "
                         f"non-whitespace strings; got {k!r}"
                     )
+                # Two supplied keys that normalize to the same name would
+                # silently overwrite each other, so the lower value could
+                # win by iteration order. Overriding a built-in default is
+                # still fine, that is not a duplicate in the supplied map.
+                if normalized in seen:
+                    raise ValueError(
+                        "tool_sensitivities keys must be unique after "
+                        f"stripping and lowercasing; got duplicate {k!r}"
+                    )
+                seen.add(normalized)
                 self.tool_sensitivities[normalized] = _validate_sensitivity(
                     v, f"tool_sensitivities[{k!r}]"
                 )
