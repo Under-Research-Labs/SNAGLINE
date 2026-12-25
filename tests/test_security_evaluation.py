@@ -83,6 +83,14 @@ def test_evaluate_request_rejects_invalid_tool_name_and_action():
         ValueError, match="action must be a non-empty, non-whitespace string"
     ):
         evaluate_request(tool_name="Read", action=123)  # type: ignore[arg-type]
+    with pytest.raises(
+        ValueError, match="agent_id must be None or a non-empty, non-whitespace string"
+    ):
+        evaluate_request(tool_name="Read", agent_id=123)  # type: ignore[arg-type]
+    with pytest.raises(
+        ValueError, match="agent_id must be None or a non-empty, non-whitespace string"
+    ):
+        evaluate_request(tool_name="Read", agent_id="   ")
 
 
 def test_evaluate_request_rejects_non_mapping_tool_input():

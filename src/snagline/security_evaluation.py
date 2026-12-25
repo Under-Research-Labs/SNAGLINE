@@ -69,6 +69,8 @@ def evaluate_request(
         raise ValueError("tool_name must be a non-empty, non-whitespace string")
     if not isinstance(action, str) or not action.strip():
         raise ValueError("action must be a non-empty, non-whitespace string")
+    if agent_id is not None and (not isinstance(agent_id, str) or not agent_id.strip()):
+        raise ValueError("agent_id must be None or a non-empty, non-whitespace string")
 
     # A non-mapping leaks a raw dict() TypeError/ValueError that does not
     # name the field; reject it up front (issue #1161).
