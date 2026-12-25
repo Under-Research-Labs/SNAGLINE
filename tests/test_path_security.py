@@ -507,7 +507,10 @@ def test_as_authorize_rule_empty_or_none_resource() -> None:
     req = ToolRequest(tool_name="Read", action="read", resource=None)
     assert rule(req) is None
 
-    req_empty = ToolRequest(tool_name="Read", action="read", resource="")
+    # Direct construction now rejects an empty resource (issue #1226).
+    # Bypass validation so the rule's own empty-resource guard stays covered.
+    req_empty = ToolRequest(tool_name="Read", action="read", resource=None)
+    object.__setattr__(req_empty, "resource", "")
     assert rule(req_empty) is None
 
 

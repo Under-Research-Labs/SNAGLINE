@@ -1148,3 +1148,48 @@ def test_rule_verdict_rejects_invalid_decision_and_rule_id() -> None:
         RuleVerdict(rule_id="r1", decision="maybe")  # type: ignore[arg-type]
     assert RuleVerdict(rule_id="r1", decision="allow").decision == "allow"
     assert RuleVerdict(rule_id="r1", decision=None).decision is None
+
+
+def test_tool_request_rejects_blank_identifiers_issue_1226() -> None:
+    with pytest.raises(ValueError, match="tool_name"):
+        ToolRequest(tool_name="", action="read")
+    with pytest.raises(ValueError, match="tool_name"):
+        ToolRequest(tool_name="   ", action="read")
+    with pytest.raises(ValueError, match="action"):
+        ToolRequest(tool_name="Read", action="")
+    with pytest.raises(ValueError, match="action"):
+        ToolRequest(tool_name="Read", action="  ")
+    with pytest.raises(ValueError, match="resource"):
+        ToolRequest(tool_name="Read", action="read", resource=123)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="resource"):
+        ToolRequest(tool_name="Read", action="read", resource="")
+    with pytest.raises(ValueError, match="tool_input"):
+        ToolRequest(tool_name="Read", action="read", tool_input=["x"])  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="episode_id"):
+        ToolRequest(tool_name="Read", action="read", episode_id="")
+    with pytest.raises(ValueError, match="agent_id"):
+        ToolRequest(tool_name="Read", action="read", agent_id="")
+
+
+def test_tool_request_accepts_valid_fields_issue_1226() -> None:
+    request = ToolRequest(
+        tool_name="Read",
+        action="read",
+        resource="src/app.py",
+        tool_input={"path": "src/app.py"},
+        episode_id="ep-1",
+        agent_id="agent-1",
+    )
+    assert request.tool_name == "Read"
+    assert repr(request).startswith("ToolRequest(")
+    spaced = ToolRequest(tool_name="Read", action="read", resource=" ", episode_id=" ")
+    assert spaced.resource == " "
+
+
+def test_from_tool_input_stays_best_effort_issue_1226() -> None:
+    request = ToolRequest.from_tool_input("", ["x"])  # type: ignore[arg-type]
+    assert request.tool_name == "unknown"
+    assert request.tool_input == {}
+    blank_ids = ToolRequest.from_tool_input("Read", {}, episode_id="", agent_id="")
+    assert blank_ids.episode_id is None
+    assert blank_ids.agent_id is None
