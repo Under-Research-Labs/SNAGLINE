@@ -1497,6 +1497,8 @@ def make_handler(
 
     _Handler.snagline_monitor = monitor
     _Handler.snagline_tracker = tracker
+    if isinstance(max_risks, bool) or not isinstance(max_risks, int):
+        raise ValueError(f"max_risks must be a non-negative integer, got {max_risks!r}")
     if max_risks < 0:
         raise ValueError(f"max_risks must be non-negative, got {max_risks}")
     # Bounded: POST /risks is an open-ended ingest point, so retain only the
@@ -1507,6 +1509,8 @@ def make_handler(
     # handler threads; both ends serialize on this lock (issue #543).
     _Handler.snagline_risks_lock = threading.Lock()
     _Handler.snagline_auth = auth_token
+    if isinstance(max_body_bytes, bool) or not isinstance(max_body_bytes, int):
+        raise ValueError(f"max_body_bytes must be a positive integer, got {max_body_bytes!r}")
     if max_body_bytes <= 0:
         # do_POST compares ``length > snagline_max_body`` with a strict ``>``,
         # so a cap of 0 (or any negative) rejects *every* POST with 413: the
