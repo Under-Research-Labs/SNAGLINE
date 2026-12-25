@@ -587,6 +587,16 @@ class Policy:
     policy_id: str = "default"
 
     def __post_init__(self) -> None:
+        if not isinstance(self.rules, (list, tuple)):
+            raise ValueError(
+                "rules must be a list or tuple of callables, "
+                f"got {type(self.rules).__name__}"
+            )
+        for index, rule in enumerate(self.rules):
+            if not callable(rule):
+                raise ValueError(
+                    f"rules[{index}] must be callable, got {type(rule).__name__}"
+                )
         if self.profile is not None and self.profile not in VALID_PROFILES:
             raise ValueError(
                 f"profile={self.profile!r} is not a valid security profile; "

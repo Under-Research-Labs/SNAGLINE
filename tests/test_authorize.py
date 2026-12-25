@@ -1148,3 +1148,22 @@ def test_rule_verdict_rejects_invalid_decision_and_rule_id() -> None:
         RuleVerdict(rule_id="r1", decision="maybe")  # type: ignore[arg-type]
     assert RuleVerdict(rule_id="r1", decision="allow").decision == "allow"
     assert RuleVerdict(rule_id="r1", decision=None).decision is None
+
+
+def test_policy_rejects_bare_string_and_non_callable_rules_issue_1227() -> None:
+    with pytest.raises(ValueError, match="rules must be a list or tuple"):
+        Policy(rules="abc")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="rules must be a list or tuple"):
+        Policy(rules=None)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=r"rules\[0\] must be callable"):
+        Policy(rules=[None])  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=r"rules\[1\] must be callable"):
+        Policy(rules=(allow_tools("Read"), "nope"))  # type: ignore[arg-type]
+
+
+def test_policy_accepts_list_or_tuple_of_callables_issue_1227() -> None:
+    def allow_read(request: ToolRequest) -> None:
+        return None
+
+    assert Policy(rules=[allow_read]).decide(ToolRequest("Read")).decision == "allow"  # type: ignore[arg-type]
+    assert Policy(rules=(allow_read,)).decide(ToolRequest("Read")).decision == "allow"
