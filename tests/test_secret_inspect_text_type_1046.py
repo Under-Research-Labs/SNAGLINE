@@ -56,8 +56,15 @@ def test_the_authorize_rule_still_skips_a_non_string_resource() -> None:
     # A hand-built request can carry anything in ``resource``. The rule must
     # keep deciding on tool_input instead of raising from inside authorization.
     rule = as_authorize_rule()
+
+    class SecretResource:
+        """Non-string resource whose str() would be a detectable secret."""
+
+        def __str__(self) -> str:
+            return SECRET
+
     clean = ToolRequest("Bash")
-    object.__setattr__(clean, "resource", 123)
+    object.__setattr__(clean, "resource", SecretResource())
     assert rule(clean) is None
     leaking = ToolRequest(
         "Bash",

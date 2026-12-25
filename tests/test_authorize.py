@@ -14,6 +14,7 @@ first-match-wins, a policy that reads as safe silently stops being safe.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -1192,4 +1193,59 @@ def test_from_tool_input_stays_best_effort_issue_1226() -> None:
     assert request.tool_input == {}
     blank_ids = ToolRequest.from_tool_input("Read", {}, episode_id="", agent_id="")
     assert blank_ids.episode_id is None
-    assert blank_ids.agent_id is None
+    # A supplied blank agent_id is an unusable identity, not a missing one, so
+    # it stays present (whitespace-only) and allow_agent_tools can deny it.
+    assert blank_ids.agent_id == " "
+
+
+def test_tool_request_validation_errors_do_not_echo_values_issue_1226() -> None:
+    class ExplodingRepr:
+        def __repr__(self) -> str:
+            raise RuntimeError("repr must not run during validation")
+
+    secret = "AKIA" + "IOSFODNN7" + "EXAMPLE"
+    cases: list[tuple[dict[str, Any], str]] = [
+        ({"tool_name": [secret]}, "tool_name"),
+        ({"tool_name": ExplodingRepr()}, "tool_name"),
+        ({"tool_name": "Read", "action": "  "}, "action"),
+        ({"tool_name": "Read", "action": ExplodingRepr()}, "action"),
+        ({"tool_name": "Read", "resource": [secret]}, "resource"),
+        ({"tool_name": "Read", "resource": ExplodingRepr()}, "resource"),
+        ({"tool_name": "Read", "episode_id": [secret]}, "episode_id"),
+        ({"tool_name": "Read", "agent_id": [secret]}, "agent_id"),
+        ({"tool_name": "Read", "agent_id": ExplodingRepr()}, "agent_id"),
+    ]
+    for kwargs, field_name in cases:
+        with pytest.raises(ValueError) as excinfo:
+            ToolRequest(**kwargs)
+        message = str(excinfo.value)
+        assert field_name in message
+        assert secret not in message
+
+
+def test_from_tool_input_blank_agent_id_is_denied_by_allowlist() -> None:
+    policy = Policy(
+        rules=(allow_agent_tools({"researcher": ["Read"]}),),
+        default_decision="allow",
+    )
+    for supplied in ("", "   ", 5):
+        request = ToolRequest.from_tool_input(
+            "Bash",
+            {"command": "ls"},
+            agent_id=supplied,  # type: ignore[arg-type]
+        )
+        assert request.agent_id is not None
+        assert not request.agent_id.strip()
+        result = policy.decide(request)
+        assert not result.allowed
+        assert "no configured tool allowlist" in result.reason
+
+    # Whitespace-only ids stay accepted on direct construction (issue #1226
+    # asks for None or a non-empty string) and are denied the same way.
+    spaced = ToolRequest(tool_name="Bash", action="execute", agent_id=" ")
+    assert not policy.decide(spaced).allowed
+
+    # No agent_id at all still passes through to the policy default.
+    absent = ToolRequest.from_tool_input("Bash", {"command": "ls"})
+    assert absent.agent_id is None
+    assert policy.decide(absent).allowed
