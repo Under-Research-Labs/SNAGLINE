@@ -422,9 +422,9 @@ def test_crewai_malformed_latency_does_not_raise_into_the_host() -> None:
     # the CrewAI callback; the callback stays fail-open and records no latency.
     mon = _Collector()
     cb = snagline_step_callback(mon, "ep-lat")  # noqa: F821
-    for bad in ("120", "abc", True, float("nan"), float("inf"), object()):
+    for bad in ("120", "abc", True, float("nan"), float("inf"), 10**400, object()):
         cb({"tool": "search", "latency_ms": bad, "duration_ms": bad, "text": "x"})
-    assert len(mon.events) == 6
+    assert len(mon.events) == 7
     assert all(ev.latency_ms is None for ev in mon.events)
 
 
