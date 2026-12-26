@@ -135,12 +135,15 @@ class McpSecurityGateway:
             agent_id=agent_id,
             context=context or {},
         )
-        tool_req = mcp_req.to_tool_request()
         # Callers must see whether a policy backed the verdict (issue
         # #1087), including on the error paths below.
         policy_configured = self.policy is not None or self.policy_path is not None
 
         try:
+            # Conversion validates the resource, so it belongs to the guarded
+            # path: an empty path must get the configured decision, not escape
+            # as a ValueError (issue #1250).
+            tool_req = mcp_req.to_tool_request()
             eval_res = evaluate_request(
                 tool_name=tool_req.tool_name,
                 action=tool_req.action,
