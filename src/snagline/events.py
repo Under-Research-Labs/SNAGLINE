@@ -35,6 +35,11 @@ from functools import lru_cache
 from typing import Any
 
 
+def _validate_episode_id(episode_id: object) -> None:
+    if not isinstance(episode_id, str) or not episode_id.strip():
+        raise ValueError("episode_id must be a non-empty string")
+
+
 @dataclass(frozen=True, slots=True)
 class StepEvent:
     """A single observed step in an agent's execution stream.
@@ -100,8 +105,7 @@ class StepEvent:
     def __post_init__(self) -> None:
         if not isinstance(self.step_id, str) or not self.step_id.strip():
             raise ValueError("step_id must be a non-empty string")
-        if not isinstance(self.episode_id, str) or not self.episode_id.strip():
-            raise ValueError("episode_id must be a non-empty string")
+        _validate_episode_id(self.episode_id)
         for label, value in (
             ("tool_name", self.tool_name),
             ("error_type", self.error_type),
@@ -163,8 +167,7 @@ class EpisodeMeta:
     def __post_init__(self) -> None:
         # Same contract as StepEvent (issue #1190): messages carry the type name
         # of a wrong-typed value, never the value itself.
-        if not isinstance(self.episode_id, str) or not self.episode_id.strip():
-            raise ValueError("episode_id must be a non-empty string")
+        _validate_episode_id(self.episode_id)
         if self.agent_name is not None and (
             not isinstance(self.agent_name, str) or not self.agent_name.strip()
         ):
@@ -374,6 +377,17 @@ def sanitize_optional_string(value: Any) -> str | None:
     monitoring while ``StepEvent`` itself stays strict (issue #1189).
     """
     return value if isinstance(value, str) and value.strip() else None
+
+
+def sanitize_optional_int(value: Any) -> int | None:
+    """Return a valid optional integer value, or ``None`` for anything else.
+
+    The counterpart of :func:`sanitize_optional_string` for provider-reported
+    counts such as token usage (issue #1230). A bool is not a count.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
 
 
 def step_clock() -> float:
