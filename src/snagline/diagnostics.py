@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from numbers import Real
 
 DEFAULT_WINDOW_SECONDS = 120
 DEFAULT_MAX_SAMPLES = 1000
@@ -83,8 +84,8 @@ class DiagnosticMetrics:
         if (
             not series
             or isinstance(p, bool)
-            or not isinstance(p, (int, float))
-            or not (0.0 <= p <= 100.0)
+            or not isinstance(p, Real)
+            or not 0.0 <= p <= 100.0
         ):
             return None
         sorted_vals = sorted(series)

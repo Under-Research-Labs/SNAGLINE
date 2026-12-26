@@ -1,3 +1,4 @@
+from fractions import Fraction
 from typing import Any
 
 import pytest
@@ -86,6 +87,14 @@ def test_percentile_rejects_non_numeric_input(p: Any) -> None:
     metrics = DiagnosticMetrics()
     metrics.record_timing("latency", 10.0)
     assert metrics.percentile("latency", p) is None
+
+
+def test_percentile_interpolates_fractional_input() -> None:
+    metrics = DiagnosticMetrics()
+    metrics.record_timing("latency", 10.0)
+    metrics.record_timing("latency", 30.0)
+    percentile: Any = Fraction(25, 2)
+    assert metrics.percentile("latency", percentile) == 12.5
 
 
 def test_diagnostic_metrics_percentile_rejects_bool() -> None:
