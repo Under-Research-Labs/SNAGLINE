@@ -21,7 +21,6 @@ CONTINUUM ``REQUIRES_REVIEW`` event). They must never receive raw content: the
 
 from __future__ import annotations
 
-import logging
 import math
 import threading
 import urllib.error
@@ -120,14 +119,6 @@ def validate_log_level(level: int) -> None:
     if isinstance(level, bool) or not isinstance(level, int) or level < 0:
         raise ValueError(
             f"level must be a non-negative integer; got {type(level).__name__}"
-        )
-
-
-def validate_logger(logger: logging.Logger | None) -> None:
-    """Reject invalid logger configuration before emit can swallow the error."""
-    if logger is not None and not isinstance(logger, logging.Logger):
-        raise ValueError(
-            f"logger must be a logging.Logger or None; got {type(logger).__name__}"
         )
 
 
