@@ -294,3 +294,17 @@ def test_mcp_tool_schema_requires_non_blank_agent_id_issue_1234() -> None:
     assert pattern.search("") is None
     assert pattern.search("  ") is None
     assert pattern.search("researcher") is not None
+
+
+@pytest.mark.parametrize(
+    ("fail_closed", "decision"), [(True, "deny"), (False, "allow")]
+)
+def test_mcp_gateway_empty_resource_gets_configured_decision_issue_1250(
+    fail_closed: bool, decision: str
+) -> None:
+    gateway = McpSecurityGateway(fail_closed=fail_closed)
+    res = gateway.evaluate("read_file", {"path": ""})
+    assert res["decision"] == decision
+    assert res["allowed"] is (decision == "allow")
+    assert res["policy_configured"] is False
+    assert "resource" in res["reason"]
