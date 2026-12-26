@@ -21,3 +21,11 @@ def test_sink_accepts_non_negative_integer_log_levels(
     sink_type: type[ConsoleSink] | type[LoggingSink], level: int
 ) -> None:
     sink_type(level=level)
+
+
+@pytest.mark.parametrize("sink_type", [ConsoleSink, LoggingSink])
+def test_sink_rejects_non_logger(
+    sink_type: type[ConsoleSink] | type[LoggingSink],
+) -> None:
+    with pytest.raises(ValueError, match="logger must be a logging.Logger or None"):
+        sink_type(logger="not-a-logger")  # type: ignore[arg-type]

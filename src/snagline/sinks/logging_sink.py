@@ -44,6 +44,7 @@ from snagline.risk import (
 from snagline.sinks.base import (
     format_sink_repr,
     validate_log_level,
+    validate_logger,
     validate_min_severity,
 )
 
@@ -176,32 +177,6 @@ def _stream_encodings(logger: logging.Logger) -> list[str]:
                 found.append(enc)
         node = node.parent
     return found
-
-
-def validate_logger(logger: logging.Logger | None) -> None:
-    """Refuse a ``logger`` collaborator that is not a ``logging.Logger``.
-
-    The sink reaches into ``logger.handlers`` to decide whether a line can be
-    encoded, and logs through it on every emit. A string or an int therefore
-    constructs fine and then raises ``AttributeError`` on the first emit,
-    which ``Monitor`` dispatch swallows fail-open -- so every risk silently
-    vanishes instead of reaching the configured log, and the sink's own
-    fail-open behaviour turns the mistake into missing evidence rather than a
-    visible fault (issue #957). A genuine ``Logger`` failure at emit time is
-    still swallowed, as the fire-and-forget contract requires.
-
-    ``logging.RootLogger`` subclasses ``Logger`` and is accepted. A
-    ``LoggerAdapter`` is not: it has no ``handlers`` attribute either, so it
-    would fail the same way. ``None`` keeps the default ``"snagline"`` logger.
-
-    Only the type name travels in the message -- a wrong-typed collaborator
-    can be an arbitrary object, and its ``repr`` may be huge or carry a
-    credential.
-    """
-    if logger is not None and not isinstance(logger, logging.Logger):
-        raise ValueError(
-            f"logger must be a logging.Logger or None; got {type(logger).__name__}"
-        )
 
 
 class LoggingSink:
