@@ -23,6 +23,33 @@ def test_failure_risk_rejects_invalid_score(bad_score: Any) -> None:
 
 
 @pytest.mark.parametrize(
+    ("field", "blank"),
+    [
+        ("episode_id", "   "),
+        ("episode_id", "\t"),
+        ("episode_id", "\n"),
+        ("step_id", "   "),
+        ("step_id", "\t"),
+        ("step_id", "\n"),
+    ],
+)
+def test_failure_risk_rejects_whitespace_only_identity(field: str, blank: str) -> None:
+    # Whitespace passes a truthiness check but keys monitor and sink state as
+    # an empty-looking id, and reads blank in alert text (issue #1229).
+    identities = {"episode_id": "ep-1", "step_id": "step-1"}
+    identities[field] = blank
+    with pytest.raises(ValueError, match=rf"{field} must be a non-empty string"):
+        FailureRisk(
+            identities["episode_id"],
+            identities["step_id"],
+            0.5,
+            "loop",
+            "detail",
+            1.0,
+        )
+
+
+@pytest.mark.parametrize(
     ("score", "expected_severity"),
     [
         (0.0, SEVERITY_INFO),
