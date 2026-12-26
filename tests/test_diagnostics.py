@@ -81,6 +81,13 @@ def test_diagnostic_metrics_percentile():
     assert metrics.percentile("missing", 50.0) is None
 
 
+@pytest.mark.parametrize("p", ["50", None, [50]])
+def test_percentile_rejects_non_numeric_input(p: Any) -> None:
+    metrics = DiagnosticMetrics()
+    metrics.record_timing("latency", 10.0)
+    assert metrics.percentile("latency", p) is None
+
+
 def test_diagnostic_metrics_percentile_rejects_bool() -> None:
     metrics = DiagnosticMetrics()
     for val in [10.0, 20.0, 30.0]:
