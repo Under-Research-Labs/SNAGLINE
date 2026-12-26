@@ -73,3 +73,20 @@ def test_security_eval_still_accepts_valid_request() -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_security_eval_policy_validation_error_answers_500(monkeypatch) -> None:
+    from snagline.security_policy import PolicyValidationError
+
+    def broken_policy(*_args, **_kwargs):
+        raise PolicyValidationError("invalid security policy")
+
+    monkeypatch.setattr("snagline.security_evaluation._resolve_policy", broken_policy)
+    server, base = _start_server()
+    try:
+        status, body = _post(base, {"tool_name": "Read", "action": "read"})
+        assert status == 500
+        assert "invalid security policy" in body.get("error", "")
+    finally:
+        server.shutdown()
+        server.server_close()
