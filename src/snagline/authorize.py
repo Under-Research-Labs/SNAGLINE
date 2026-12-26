@@ -1006,7 +1006,10 @@ def _rule_from_dict(raw: Any, index: int) -> Rule:
     values = raw[key]
     if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
         raise PolicyError(f"rules[{index}].{key} must be a list of strings")
-    return builders[kind](*values)
+    try:
+        return builders[kind](*values)
+    except ValueError as exc:
+        raise PolicyError(f"rules[{index}]: {exc}") from exc
 
 
 def _shell_threats_rule_from_dict(raw: Mapping[str, Any], index: int) -> Rule:

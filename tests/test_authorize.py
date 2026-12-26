@@ -221,7 +221,7 @@ def test_signature_is_stable_and_content_free() -> None:
 def test_rule_rejects_invalid_entry_at_construction(
     factory: Callable[..., Rule], invalid: Any
 ) -> None:
-    with pytest.raises(ValueError, match=factory.__name__):
+    with pytest.raises(ValueError, match=f"{factory.__name__} argument 2"):
         factory("Read", invalid)
 
 
@@ -1173,3 +1173,8 @@ def test_rule_verdict_rejects_invalid_decision_and_rule_id() -> None:
         RuleVerdict(rule_id="r1", decision="maybe")  # type: ignore[arg-type]
     assert RuleVerdict(rule_id="r1", decision="allow").decision == "allow"
     assert RuleVerdict(rule_id="r1", decision=None).decision is None
+
+
+def test_policy_from_dict_wraps_invalid_factory_argument_as_policy_error() -> None:
+    with pytest.raises(PolicyError, match=r"rules\[0\]"):
+        policy_from_dict({"rules": [{"type": "deny_tools", "tools": [" "]}]})
