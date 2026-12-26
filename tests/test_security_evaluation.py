@@ -93,6 +93,21 @@ def test_evaluate_request_rejects_invalid_tool_name_and_action():
         evaluate_request(tool_name="Read", agent_id="   ")
 
 
+def test_evaluate_request_trims_agent_id_for_agent_scoped_rules() -> None:
+    policy = Policy(
+        rules=(allow_agent_tools({"researcher": ["Read"]}),),
+        default_decision="allow",
+    )
+    res = evaluate_request(
+        tool_name="Read",
+        action="read",
+        agent_id="  researcher  ",
+        policy=policy,
+    )
+    assert res["decision"] == "allow"
+    assert res["policy_decision"] == "allow"
+
+
 def test_evaluate_request_rejects_non_mapping_tool_input():
     """A non-mapping tool_input must raise ValueError naming the field (#1161)."""
     for bad_input in (123, "abc", ["ls"]):
