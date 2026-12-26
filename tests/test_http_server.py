@@ -708,6 +708,44 @@ def test_make_handler_rejects_negative_max_risks() -> None:
         make_handler(Monitor.default(), max_risks=-1)
 
 
+@pytest.mark.parametrize("bad", [True, False, 2.5, 2.0, "3", None, []])
+def test_make_handler_rejects_non_integer_max_risks(bad: object) -> None:
+    """Issue #1235: bool, float and other non-int values must raise ValueError
+    naming the parameter, not coerce or fail with a bare TypeError."""
+    from snagline.server.http_server import make_handler
+
+    with pytest.raises(ValueError, match="max_risks"):
+        make_handler(Monitor.default(), max_risks=bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", [True, False, 2.5, 2.0, "3", None, []])
+def test_make_handler_rejects_non_integer_max_body_bytes(bad: object) -> None:
+    """Issue #1235: max_body_bytes must be a non-bool int >= 1."""
+    from snagline.server.http_server import make_handler
+
+    with pytest.raises(ValueError, match="max_body_bytes"):
+        make_handler(Monitor.default(), max_body_bytes=bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", [0, -1])
+def test_make_handler_rejects_non_positive_max_body_bytes(bad: int) -> None:
+    """Issue #1235: max_body_bytes=0/-1 must raise ValueError naming the param."""
+    from snagline.server.http_server import make_handler
+
+    with pytest.raises(ValueError, match="max_body_bytes"):
+        make_handler(Monitor.default(), max_body_bytes=bad)
+
+
+def test_make_handler_accepts_valid_max_risks_and_max_body_bytes_boundaries() -> None:
+    """Issue #1235: 0 risks and a 1-byte body cap are the documented bounds."""
+    from snagline.server.http_server import make_handler
+
+    handler = make_handler(Monitor.default(), max_risks=0, max_body_bytes=1)
+    risks = getattr(handler, "snagline_risks")
+    assert risks.maxlen == 0
+    assert getattr(handler, "snagline_max_body") == 1
+
+
 # --- request origin (issue #388) --------------------------------------------
 # Authenticating the token does not authenticate the sender: ``snagline serve``
 # defaults to no token, and a page the operator is visiting can POST to the
@@ -1195,27 +1233,27 @@ def test_drain_chunked_rest_pending_chunk_consumes_trailing_crlf():
 
 
 @pytest.mark.parametrize("bad", [True, False, 2.5, "10", -1])
-def test_make_handler_rejects_invalid_max_risks(bad):
+def test_make_handler_rejects_invalid_max_risks(bad: object) -> None:
     from snagline.monitor import Monitor
     from snagline.server.http_server import make_handler
 
     with pytest.raises(ValueError, match="max_risks"):
-        make_handler(Monitor.default(sinks=[]), max_risks=bad)
+        make_handler(Monitor.default(sinks=[]), max_risks=bad)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("bad", [True, False, 2.5, "10", 0, -1])
-def test_make_handler_rejects_invalid_max_body_bytes(bad):
+def test_make_handler_rejects_invalid_max_body_bytes(bad: object) -> None:
     from snagline.monitor import Monitor
     from snagline.server.http_server import make_handler
 
     with pytest.raises(ValueError, match="max_body_bytes"):
-        make_handler(Monitor.default(sinks=[]), max_body_bytes=bad)
+        make_handler(Monitor.default(sinks=[]), max_body_bytes=bad)  # type: ignore[arg-type]
 
 
-def test_make_handler_accepts_zero_max_risks_and_positive_int_body():
+def test_make_handler_accepts_zero_max_risks_and_positive_int_body() -> None:
     from snagline.monitor import Monitor
     from snagline.server.http_server import make_handler
 
     Handler = make_handler(Monitor.default(sinks=[]), max_risks=0, max_body_bytes=1)
-    assert Handler.snagline_risks.maxlen == 0
-    assert Handler.snagline_max_body == 1
+    assert getattr(Handler, "snagline_risks").maxlen == 0
+    assert getattr(Handler, "snagline_max_body") == 1
