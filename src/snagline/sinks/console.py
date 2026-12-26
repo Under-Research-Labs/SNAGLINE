@@ -44,6 +44,7 @@ from snagline.sinks.base import (
     validate_log_level,
     validate_min_severity,
 )
+from snagline.sinks.logging_sink import validate_logger
 
 logger = logging.getLogger("snagline")
 
@@ -62,7 +63,7 @@ class ConsoleSink:
     """Emits ``FailureRisk`` events as JSON lines.
 
     Target precedence:
-      * ``logger=``  -> route through a ``logging.Logger`` or ``logging.LoggerAdapter`` at ``level``
+      * ``logger=``  -> route through the given ``logging.Logger`` at ``level``
         (default WARNING). This is the recommended integration point for
         production deployments that already collect Python logs.
       * ``stream=``  -> write a raw JSON line to the given ``IO[str]`` (default
@@ -72,18 +73,12 @@ class ConsoleSink:
     def __init__(
         self,
         stream: IO[str] | None = None,
-        logger: logging.Logger | logging.LoggerAdapter[Any] | None = None,
+        logger: logging.Logger | None = None,
         level: int = logging.WARNING,
         min_severity: str | None = None,
     ) -> None:
         validate_log_level(level)
-        if logger is not None and not isinstance(
-            logger, (logging.Logger, logging.LoggerAdapter)
-        ):
-            raise ValueError(
-                "logger must be a logging.Logger, logging.LoggerAdapter, or None; "
-                f"got {type(logger).__name__}"
-            )
+        validate_logger(logger)
         if stream is not None:
             # Fail loudly at construction rather than dropping alerts one at a
             # time for the whole run. A binary stream -- ``open(p, "wb")``,

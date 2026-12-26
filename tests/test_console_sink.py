@@ -53,24 +53,16 @@ def test_console_sink_routes_through_logger(severity: str) -> None:
     assert payload["severity"] == risk.severity
 
 
-def test_console_sink_rejects_non_logger_at_construction() -> None:
-    with pytest.raises(ValueError, match=r"logger must be a logging\.Logger"):
-        ConsoleSink(logger="not-a-logger")  # type: ignore[arg-type]
-
-
-def test_console_sink_keeps_logger_adapter_context(
-    caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize(
+    "invalid_logger",
+    ["not-a-logger", logging.LoggerAdapter(logging.getLogger("snagline.test.console"))],
+    ids=["string", "logger-adapter"],
+)
+def test_console_sink_rejects_non_logger_at_construction(
+    invalid_logger: object,
 ) -> None:
-    adapter = logging.LoggerAdapter(
-        logging.getLogger("snagline.test.console"), {"channel": "test"}
-    )
-    sink = ConsoleSink(logger=adapter)
-
-    sink.emit(_risk())
-
-    (record,) = caplog.records
-    assert vars(record)["channel"] == "test"
-    assert json.loads(record.getMessage())["episode_id"] == "ep-1"
+    with pytest.raises(ValueError, match=r"logger must be a logging\.Logger"):
+        ConsoleSink(logger=invalid_logger)  # type: ignore[arg-type]
 
 
 def test_console_sink_serializes_explicit_severity() -> None:
