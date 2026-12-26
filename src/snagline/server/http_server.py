@@ -1090,6 +1090,11 @@ def make_handler(
                     policy_path=policy_path,
                 )
                 self._respond(200, res)
+            except ValueError as err:
+                # Invalid client fields (whitespace-only tool_name/action/
+                # agent_id, empty resource) are bad requests, not server
+                # failures. evaluate_request names the offending field.
+                self._respond(400, {"error": str(err)})
             except Exception as err:
                 self._respond(500, {"error": f"evaluation error: {err}"})
 
