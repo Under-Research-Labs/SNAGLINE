@@ -325,3 +325,14 @@ def test_mcp_gateway_blank_argument_does_not_hide_the_resource(
     assert res["decision"] == "deny"
     assert res["allowed"] is False
     assert res["policy_configured"] is True
+
+
+@pytest.mark.parametrize("bad", ["false", "true", 0, 1, None, []])
+def test_mcp_gateway_rejects_non_boolean_fail_closed_issue_1259(bad: object) -> None:
+    with pytest.raises(ValueError, match=r"fail_closed must be a boolean"):
+        McpSecurityGateway(fail_closed=bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_mcp_gateway_accepts_boolean_fail_closed_issue_1259(value: bool) -> None:
+    assert McpSecurityGateway(fail_closed=value).fail_closed is value

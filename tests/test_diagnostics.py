@@ -1,3 +1,4 @@
+from fractions import Fraction
 from typing import Any
 
 import pytest
@@ -81,6 +82,21 @@ def test_diagnostic_metrics_percentile():
     assert metrics.percentile("missing", 50.0) is None
 
 
+@pytest.mark.parametrize("p", ["50", None, [50]])
+def test_percentile_rejects_non_numeric_input(p: Any) -> None:
+    metrics = DiagnosticMetrics()
+    metrics.record_timing("latency", 10.0)
+    assert metrics.percentile("latency", p) is None
+
+
+def test_percentile_interpolates_fractional_input() -> None:
+    metrics = DiagnosticMetrics()
+    metrics.record_timing("latency", 10.0)
+    metrics.record_timing("latency", 30.0)
+    percentile: Any = Fraction(25, 2)
+    assert metrics.percentile("latency", percentile) == 12.5
+
+
 def test_diagnostic_metrics_percentile_rejects_bool() -> None:
     metrics = DiagnosticMetrics()
     for val in [10.0, 20.0, 30.0]:
@@ -153,6 +169,24 @@ def test_diagnostic_metrics_reject_non_numeric_samples(bad: str | None) -> None:
         ValueError, match="^timing value must be a non-negative finite number$"
     ):
         metrics.record_timing("latency", bad)  # type: ignore[arg-type]
+
+    assert metrics.counters["steps"] == 2
+    assert metrics.timings["latency"] == [1.5]
+
+
+def test_diagnostic_metrics_rejects_huge_integer_samples() -> None:
+    metrics = DiagnosticMetrics()
+    metrics.record_counter("steps", 2)
+    metrics.record_timing("latency", 1.5)
+
+    with pytest.raises(
+        ValueError, match="^increment must be a non-negative finite number$"
+    ):
+        metrics.record_counter("steps", 10**400)
+    with pytest.raises(
+        ValueError, match="^timing value must be a non-negative finite number$"
+    ):
+        metrics.record_timing("latency", 10**400)
 
     assert metrics.counters["steps"] == 2
     assert metrics.timings["latency"] == [1.5]
