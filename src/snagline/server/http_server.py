@@ -252,6 +252,8 @@ def _resolve_read_timeout(explicit: float | None) -> float:
     knob never takes the sidecar down (fail-open, like
     ``_resolve_metrics_format``).
     """
+    if isinstance(explicit, bool):
+        raise ValueError("read_timeout must be a positive finite number, not a bool")
     candidate: Any = explicit
     if candidate is None:
         try:
