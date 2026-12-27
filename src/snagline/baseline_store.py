@@ -52,6 +52,7 @@ from snagline.baseline import BaselineProfile, fit_baseline_from_jsonl
 # ``../..`` segment resolves the scope -- and everything written through it --
 # outside ``root_dir`` altogether.
 _SAFE_VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_WINDOWS_REPLACE_LOCK = threading.Lock()
 
 
 def _validate_scope_component(value: str, field: str) -> str:
@@ -82,6 +83,28 @@ def _write_json(stream: IO[str], data: dict) -> None:
     stream.write("\n")
 
 
+def _replace_json_file(source: Path, target: Path) -> None:
+    if os.name != "nt":
+        os.replace(source, target)
+        return
+
+    # Overlapping replacements can fail on Windows even with unique temp files.
+    # Serialize this process's replace calls and retry brief sharing conflicts.
+    replace_attempts = 8
+    for attempt in range(replace_attempts):
+        try:
+            with _WINDOWS_REPLACE_LOCK:
+                os.replace(source, target)
+            return
+        except PermissionError as exc:
+            if (
+                getattr(exc, "winerror", None) not in (5, 32)
+                or attempt == replace_attempts - 1
+            ):
+                raise
+            time.sleep(0.002 * 2**attempt)
+
+
 def _atomic_write_json(path: Path, data: dict) -> None:
     """Write ``data`` as JSON so readers see either the old or new file.
 
@@ -108,7 +131,7 @@ def _atomic_write_json(path: Path, data: dict) -> None:
             _write_json(fh, data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        _replace_json_file(tmp, path)
     except BaseException:
         # Never leave a partial temp file behind on a failed write/replace.
         tmp.unlink(missing_ok=True)

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -301,6 +303,39 @@ def test_atomic_write_json_concurrent_writers_same_target(tmp_path) -> None:
     payload = json.loads(target.read_text(encoding="utf-8"))
     assert payload["v"] in range(4)
     assert payload["pad"] == "x" * 2000
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file sharing rules")
+def test_atomic_write_json_retries_when_a_reader_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "latest.json"
+    _atomic_write_json(target, {"v": 1})
+
+    with target.open(encoding="utf-8") as reader:
+
+        def release_reader(_delay: float) -> None:
+            reader.close()
+
+        monkeypatch.setattr("snagline.baseline_store.time.sleep", release_reader)
+        _atomic_write_json(target, {"v": 2})
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"v": 2}
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file sharing rules")
+def test_atomic_write_json_leaves_old_file_when_target_stays_open(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "latest.json"
+    _atomic_write_json(target, {"v": 1})
+
+    with target.open(encoding="utf-8"), pytest.raises(PermissionError):
+        _atomic_write_json(target, {"v": 2})
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"v": 1}
     assert not list(tmp_path.glob("*.tmp"))
 
 
