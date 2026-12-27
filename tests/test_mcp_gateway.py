@@ -7,7 +7,7 @@ from snagline.adapters.mcp_gateway import (
     McpToolRequest,
     get_mcp_eval_tool_schema,
 )
-from snagline.authorize import Policy, ask_tools
+from snagline.authorize import Policy, ask_tools, deny_resource_glob
 from snagline.path_security import PathSecurityConfig, as_authorize_rule
 
 
@@ -308,3 +308,20 @@ def test_mcp_gateway_empty_resource_gets_configured_decision_issue_1250(
     assert res["allowed"] is (decision == "allow")
     assert res["policy_configured"] is False
     assert "resource" in res["reason"]
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+@pytest.mark.parametrize("fail_closed", [True, False])
+def test_mcp_gateway_blank_argument_does_not_hide_the_resource(
+    fail_closed: bool, blank: str
+) -> None:
+    """A blank ``file_path`` next to a real ``path`` must not skip the policy."""
+    policy = Policy(
+        rules=(deny_resource_glob("/etc/*"),),
+        default_decision="allow",
+    )
+    gateway = McpSecurityGateway(policy=policy, fail_closed=fail_closed)
+    res = gateway.evaluate("read_file", {"file_path": blank, "path": "/etc/shadow"})
+    assert res["decision"] == "deny"
+    assert res["allowed"] is False
+    assert res["policy_configured"] is True
