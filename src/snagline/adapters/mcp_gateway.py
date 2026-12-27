@@ -91,9 +91,16 @@ class McpToolRequest:
         resource: str | None = None
         candidate_keys = ACTION_RESOURCE_KEYS.get(action, RESOURCE_KEYS)
         for key in candidate_keys:
-            if key in self.arguments and isinstance(self.arguments[key], str):
-                resource = self.arguments[key]
+            value = self.arguments.get(key)
+            if not isinstance(value, str):
+                continue
+            if value.strip():
+                resource = value
                 break
+            # Keep a blank value only when no other argument names a resource:
+            # it must not hide the path the policy has to check.
+            if resource is None:
+                resource = value
 
         return ToolRequest(
             tool_name=self.name,
