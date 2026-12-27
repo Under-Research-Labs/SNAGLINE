@@ -176,6 +176,7 @@ def test_malformed_signals_get_400_and_sidecar_stays_up():
         b'"just a string"',
         b'{"step_id": "no-episode-id"}',
         b'{"episode_id": ""}',
+        b'{"episode_id": "   "}',
         b'{"episode_id": 42}',
     ]
     server, port = _start()
