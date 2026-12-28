@@ -549,6 +549,23 @@ def test_non_positive_cusum_h_is_rejected(bad: float) -> None:
         EsnCusumDetector(cusum_h=bad)
 
 
+@pytest.mark.parametrize("knob", ["cusum_k", "cusum_h"])
+@pytest.mark.parametrize(
+    "bad",
+    [True, False, float("nan"), float("inf"), float("-inf"), "1.0", None, [], 10**400],
+)
+def test_cusum_knobs_reject_invalid_values(knob: str, bad: Any) -> None:
+    with pytest.raises(ValueError, match=rf"{knob} must be a finite number"):
+        EsnCusumDetector(**{knob: bad})
+
+
+@pytest.mark.parametrize("k,h", [(0, 1), (0.0, 0.25), (1, 3), (0.5, 1.5)])
+def test_valid_cusum_knobs_still_construct(k: float, h: float) -> None:
+    det = EsnCusumDetector(cusum_k=k, cusum_h=h)
+    assert det._k == k
+    assert det._h == h
+
+
 def test_validation_error_names_the_knob_and_its_effect() -> None:
     """An out-of-range knob is a configuration error: the message must say which
     knob and why, so it is distinguishable from an internal fault."""
@@ -559,11 +576,12 @@ def test_validation_error_names_the_knob_and_its_effect() -> None:
     assert "silently disabling" in message
 
 
-def test_boundary_values_are_accepted() -> None:
+@pytest.mark.parametrize("k,h", [(0.0, 0.25), (0, 1)])
+def test_boundary_values_are_accepted(k: float, h: float) -> None:
     """Positive control: the rejected bounds are open, so the legitimate
     boundary still constructs and detects. cusum_k=0.0 makes the accumulator
     sum the raw signal, and a small cusum_h still fires on sustained drift."""
-    det = EsnCusumDetector(warmup_steps=5, cusum_k=0.0, cusum_h=0.25)
+    det = EsnCusumDetector(warmup_steps=5, cusum_k=k, cusum_h=h)
     healthy = [det.observe(e) for e in _healthy(30)]
     assert all(r is None for r in healthy), "healthy traffic must stay silent"
     fired = [det.observe(e) for e in _unhealthy(20, start=30)]

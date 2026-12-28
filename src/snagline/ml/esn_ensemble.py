@@ -192,6 +192,27 @@ class EsnCusumDetector:
                 raise ValueError(f"{label} must be an integer, got {int_value!r}")
         if reservoir_size < 1:
             raise ValueError("reservoir_size must be >= 1")
+        # Float knobs have no Config upstream (issues #951 and #1297).
+        # Non-finite values can poison the reservoir or CUSUM accumulator,
+        # and bool values fold to 0.0 or 1.0 in numeric comparisons. Validate
+        # their types and finiteness before checking the CUSUM ranges.
+        for label, value in (
+            ("cusum_k", cusum_k),
+            ("cusum_h", cusum_h),
+            ("spectral_radius", spectral_radius),
+            ("input_scaling", input_scaling),
+            ("leak_rate", leak_rate),
+        ):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{label} must be a finite number, got {value!r}")
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                # A Python integer may exceed the range of floating-point
+                # arithmetic used by the detector.
+                finite = False
+            if not finite:
+                raise ValueError(f"{label} must be a finite number, got {value!r}")
         if cusum_k < 0.0:
             raise ValueError("cusum_k must be >= 0.0")
         if cusum_h <= 0.0:
@@ -200,22 +221,6 @@ class EsnCusumDetector:
                 "formula and a negative value makes the fire condition "
                 "unreachable, silently disabling the detector"
             )
-        # Float knobs have no Config upstream (issue #951). A non-finite
-        # spectral_radius poisons every reservoir weight with NaN at
-        # construction and the detector scores NaN forever without firing;
-        # bool values fold to 1.0 in the reservoir math. Reject them loudly
-        # in the same style as the CUSUM guards above.
-        for label, value in (
-            ("spectral_radius", spectral_radius),
-            ("input_scaling", input_scaling),
-            ("leak_rate", leak_rate),
-        ):
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(value)
-            ):
-                raise ValueError(f"{label} must be a finite number, got {value!r}")
         self._baseline = baseline
         self._warmup_steps = max(1, warmup_steps)
         self._k = cusum_k
