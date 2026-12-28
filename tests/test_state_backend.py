@@ -93,10 +93,14 @@ def test_default_state_backend_warns_when_the_name_is_unknown(
         backend = default_state_backend()
     assert isinstance(backend, MemoryStateBackend)
     messages = [record.message for record in caplog.records]
-    assert any("unknown SNAGLINE_STATE_BACKEND value 'redsi'" in m for m in messages), (
-        messages
+    # One warning must carry both halves: an implementation that logs the unknown value in
+    # one record and the choices in another would still leave an operator guessing which
+    # name to type. The expected list is exact, so a stray extra choice fails here too.
+    expected = (
+        "snagline: unknown SNAGLINE_STATE_BACKEND value 'redsi'; expected one of "
+        "memory, redis; falling back to in-memory state"
     )
-    assert any("memory, redis" in m for m in messages), messages
+    assert expected in messages, messages
 
 
 def test_default_state_backend_quiet_when_redis_not_requested(monkeypatch, caplog):
