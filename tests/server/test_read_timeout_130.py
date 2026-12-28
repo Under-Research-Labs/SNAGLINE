@@ -69,6 +69,19 @@ def test_boolean_read_timeout_is_rejected_at_setup() -> None:
     with pytest.raises(ValueError, match="read_timeout"):
         make_handler(Monitor([], []), read_timeout=True)  # type: ignore[arg-type]
 
+    class RecordingMonitor:
+        def __init__(self) -> None:
+            self.sinks: list[object] = []
+
+        def add_sink(self, sink: object) -> None:
+            self.sinks.append(sink)
+
+    monitor = RecordingMonitor()
+    for _ in range(2):
+        with pytest.raises(ValueError, match="read_timeout"):
+            make_handler(monitor, read_timeout=True)  # type: ignore[arg-type]
+    assert monitor.sinks == []
+
     with pytest.raises(ValueError, match="read_timeout"):
         make_server(Monitor([], []), host="127.0.0.1", port=0, read_timeout=False)  # type: ignore[arg-type]
 
