@@ -1348,6 +1348,16 @@ def test_policy_rejects_audit_log_without_callable_append(
         Policy(rules=(allow_tools("Read"),), audit_log=bad_audit_log)
 
 
+def test_policy_rejects_audit_log_when_append_lookup_raises() -> None:
+    class ExplodingLog:
+        @property
+        def append(self) -> Any:
+            raise RuntimeError("sink down")
+
+    with pytest.raises(ValueError, match="audit_log"):
+        Policy(rules=(allow_tools("Read"),), audit_log=ExplodingLog())
+
+
 def test_policy_accepts_none_and_callable_append_audit_log() -> None:
     assert Policy(audit_log=None).decide(ToolRequest("Read", action="read")).allowed
 
