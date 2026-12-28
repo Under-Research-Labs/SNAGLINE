@@ -55,6 +55,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Iterable
+from numbers import Real
 from typing import Any
 
 try:
@@ -99,6 +100,29 @@ _RIDGE_ALPHA = 1e-3
 # degrades to a saturated score instead of a ZeroDivisionError that
 # fail-open would swallow -- and log -- on every step.
 _CUSUM_H_FLOOR = 1e-12
+
+
+def _validate_cusum_threshold(label: str, value: object) -> float:
+    """Return a finite, real CUSUM scalar as a Python float."""
+    # NumPy timedelta64 is registered as Real on some NumPy versions, but
+    # durations (like booleans) are not unitless numeric thresholds.
+    if isinstance(value, (bool, np.bool_, np.timedelta64)) or not isinstance(
+        value, (Real, np.integer, np.floating)
+    ):
+        raise ValueError(f"{label} must be a finite number, got {value!r}")
+    try:
+        normalized = float(value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"{label} must be a finite number representable as a float"
+        ) from exc
+    # Reject values that overflow or underflow during normalization instead
+    # of silently turning them into infinity or (possibly negative) zero.
+    if not math.isfinite(normalized) or (normalized == 0.0 and value != 0):
+        raise ValueError(
+            f"{label} must be a finite number representable as a float, got {value!r}"
+        )
+    return normalized
 
 
 class _EpisodeState:
@@ -153,7 +177,9 @@ class EsnCusumDetector:
     ``cusum_h`` are range-checked at construction. Unlike the Config-backed
     detectors these knobs have no ``Config`` field, so there is no upstream
     check to duplicate -- this constructor is the only gate. An out-of-range
-    value is a configuration error, not a run-time hazard.
+    value is a configuration error, not a run-time hazard. CUSUM thresholds
+    accept real numeric scalars (including NumPy scalars) representable as
+    finite Python floats.
     """
 
     name = "esn_cusum"
@@ -167,8 +193,8 @@ class EsnCusumDetector:
         leak_rate: float = 0.3,
         seed: int = 1337,
         warmup_steps: int = 20,
-        cusum_k: float = 0.25,
-        cusum_h: float = 3.0,
+        cusum_k: float | Real | np.integer[Any] | np.floating[Any] = 0.25,
+        cusum_h: float | Real | np.integer[Any] | np.floating[Any] = 3.0,
     ) -> None:
         # The ESN knobs are not exposed through Config -- Monitor.default
         # builds this detector with defaults only -- so __init__ is the sole
@@ -192,13 +218,22 @@ class EsnCusumDetector:
                 raise ValueError(f"{label} must be an integer, got {int_value!r}")
         if reservoir_size < 1:
             raise ValueError("reservoir_size must be >= 1")
-        # Float knobs have no Config upstream (issues #951 and #1297).
-        # Non-finite values can poison the reservoir or CUSUM accumulator,
-        # and bool values fold to 0.0 or 1.0 in numeric comparisons. Validate
-        # their types and finiteness before checking the CUSUM ranges.
+        # CUSUM accepts real numeric scalars, including values produced by
+        # NumPy calculations. Normalize them before checking their ranges or
+        # storing them in the accumulator (issue #1297).
+        cusum_k = _validate_cusum_threshold("cusum_k", cusum_k)
+        cusum_h = _validate_cusum_threshold("cusum_h", cusum_h)
+        if cusum_k < 0.0:
+            raise ValueError("cusum_k must be >= 0.0")
+        if cusum_h <= 0.0:
+            raise ValueError(
+                "cusum_h must be > 0.0; 0.0 divides by zero in the score "
+                "formula and a negative value makes the fire condition "
+                "unreachable, silently disabling the detector"
+            )
+        # Preserve the existing validation contract of the other ESN knobs
+        # (issue #951); the NumPy scalar support above is for CUSUM.
         for label, value in (
-            ("cusum_k", cusum_k),
-            ("cusum_h", cusum_h),
             ("spectral_radius", spectral_radius),
             ("input_scaling", input_scaling),
             ("leak_rate", leak_rate),
@@ -208,19 +243,9 @@ class EsnCusumDetector:
             try:
                 finite = math.isfinite(value)
             except OverflowError:
-                # A Python integer may exceed the range of floating-point
-                # arithmetic used by the detector.
                 finite = False
             if not finite:
                 raise ValueError(f"{label} must be a finite number, got {value!r}")
-        if cusum_k < 0.0:
-            raise ValueError("cusum_k must be >= 0.0")
-        if cusum_h <= 0.0:
-            raise ValueError(
-                "cusum_h must be > 0.0; 0.0 divides by zero in the score "
-                "formula and a negative value makes the fire condition "
-                "unreachable, silently disabling the detector"
-            )
         self._baseline = baseline
         self._warmup_steps = max(1, warmup_steps)
         self._k = cusum_k
