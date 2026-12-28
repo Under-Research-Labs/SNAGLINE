@@ -50,7 +50,9 @@ def test_server_read_timeout_resolve_accepts_valid_env() -> None:
 
 
 @pytest.mark.parametrize("bad_val", [-1, 0, -0.5])
-def test_server_read_timeout_resolve_rejects_invalid_file(tmp_path: Path, bad_val: object) -> None:
+def test_server_read_timeout_resolve_rejects_invalid_file(
+    tmp_path: Path, bad_val: object
+) -> None:
     cfg_file = tmp_path / "snagline.json"
     cfg_file.write_text(json.dumps({"server_read_timeout": bad_val}), encoding="utf-8")
     with pytest.raises(ValueError, match="server_read_timeout"):
