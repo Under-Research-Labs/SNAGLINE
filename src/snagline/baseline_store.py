@@ -399,10 +399,7 @@ class BaselineCollector:
         max_versions: int | None = None,
     ) -> None:
         if store is not None and not callable(getattr(store, "save", None)):
-            raise ValueError(
-                "store must be None or provide a callable save method; "
-                f"got {store!r}"
-            )
+            raise ValueError("store must be None or provide a callable save method")
         self._store = store
         self._tenant = tenant
         self._deployment = deployment
