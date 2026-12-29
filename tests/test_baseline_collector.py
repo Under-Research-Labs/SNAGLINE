@@ -44,6 +44,15 @@ def test_collector_rejects_store_with_non_callable_save():
         BaselineCollector(store=_BadStore())  # type: ignore[arg-type]
 
 
+def test_collector_rejects_store_with_raising_repr():
+    class _BadStore:
+        def __repr__(self):
+            raise RuntimeError("repr failed")
+
+    with pytest.raises(ValueError, match="store"):
+        BaselineCollector(store=_BadStore())  # type: ignore[arg-type]
+
+
 def test_observe_accumulates_into_the_profile():
     col = BaselineCollector()
     for i in range(3):
