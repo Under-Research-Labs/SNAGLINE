@@ -189,13 +189,30 @@ class FailureRisk:
                 "superseded_step_ids must be a tuple or list of step id "
                 f"strings, not {type(self.superseded_step_ids).__name__}"
             )
-        normalized_ids = tuple(self.superseded_step_ids)
+        # A non-iterable value (an int, None, a float) would otherwise
+        # raise a raw TypeError out of tuple() instead of the setup error
+        # this field documents (issue #1293).
+        try:
+            normalized_ids = tuple(self.superseded_step_ids)
+        except TypeError as exc:
+            raise ValueError(
+                "superseded_step_ids must be a list or tuple of step id "
+                f"strings, not {type(self.superseded_step_ids).__name__}"
+            ) from exc
         object.__setattr__(self, "superseded_step_ids", normalized_ids)
         for step_id in normalized_ids:
             if not isinstance(step_id, str):
                 raise ValueError(
                     f"invalid superseded_step_ids element {step_id!r}; "
                     "step ids must be strings"
+                )
+            # A blank or whitespace-only id keys nothing downstream and
+            # would silently retire no step, so it fails here like the
+            # identity fields above (issue #1293).
+            if not step_id.strip():
+                raise ValueError(
+                    f"invalid superseded_step_ids element {step_id!r}; "
+                    "step ids must not be blank"
                 )
         # Derive a routing hint from the score only when the caller left
         # severity unset. A caller that passes `severity=` explicitly keeps

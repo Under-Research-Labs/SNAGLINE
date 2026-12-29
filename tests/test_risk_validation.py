@@ -220,6 +220,40 @@ def test_failure_risk_rejects_bare_string_superseded_step_ids(bare_ids: Any) -> 
         )
 
 
+@pytest.mark.parametrize("bad_value", [123, None, 1.5])
+def test_failure_risk_rejects_non_iterable_superseded_step_ids(
+    bad_value: Any,
+) -> None:
+    with pytest.raises(
+        ValueError, match=r"superseded_step_ids must be a list or tuple"
+    ):
+        FailureRisk(
+            "ep-1",
+            "step-1",
+            0.5,
+            "loop",
+            "detail",
+            1.0,
+            superseded_step_ids=bad_value,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize("blank_ids", [("",), ("   ",), ("step-2", "\t")])
+def test_failure_risk_rejects_blank_superseded_step_ids(blank_ids: Any) -> None:
+    with pytest.raises(
+        ValueError, match=r"invalid superseded_step_ids element .*must not be blank"
+    ):
+        FailureRisk(
+            "ep-1",
+            "step-1",
+            0.5,
+            "loop",
+            "detail",
+            1.0,
+            superseded_step_ids=blank_ids,  # type: ignore[arg-type]
+        )
+
+
 def test_failure_risk_accepts_valid_superseded_step_ids() -> None:
     risk = FailureRisk(
         "ep-1",
