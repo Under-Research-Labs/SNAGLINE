@@ -3,6 +3,8 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
+
 from snagline.dedup import EventDeduplicator, _serialize
 
 
@@ -127,3 +129,78 @@ def test_cyclic_payload_passes_through_without_affecting_other_events() -> None:
     assert not dedup.is_duplicate(plain_cycle)
     assert not dedup.is_duplicate({"tags": {"retry"}})
     assert dedup.is_duplicate({"tags": {"retry"}})
+
+
+def test_default_cache_keeps_the_most_recent_ten_thousand_payloads() -> None:
+    dedup = EventDeduplicator()
+
+    for n in range(10_001):
+        assert not dedup.is_duplicate({"n": n})
+
+    assert len(dedup._seen_hashes) == 10_000
+    assert dedup.is_duplicate({"n": 1})
+    assert dedup.is_duplicate({"n": 10_000})
+    assert not dedup.is_duplicate({"n": 0})
+    assert len(dedup._seen_hashes) == 10_000
+
+
+def test_bound_evicts_oldest_insertion_and_keeps_recent_duplicates() -> None:
+    dedup = EventDeduplicator(max_entries=2)
+
+    assert not dedup.is_duplicate("first")
+    assert not dedup.is_duplicate("second")
+    # A duplicate lookup does not refresh insertion age.
+    assert dedup.is_duplicate("first")
+    assert not dedup.is_duplicate("third")
+
+    assert list(dedup._seen_hashes) == [
+        hashlib.sha256(b'"second"').hexdigest(),
+        hashlib.sha256(b'"third"').hexdigest(),
+    ]
+    assert dedup.is_duplicate("second")
+    assert dedup.is_duplicate("third")
+    assert not dedup.is_duplicate("first")
+
+
+def test_max_entries_none_explicitly_keeps_an_unbounded_cache() -> None:
+    dedup = EventDeduplicator(max_entries=None)
+
+    for n in range(1_100):
+        assert not dedup.is_duplicate({"n": n})
+
+    assert len(dedup._seen_hashes) == 1_100
+    assert dedup.is_duplicate({"n": 0})
+
+
+@pytest.mark.parametrize("value", [True, False, "5", 5.0, 0, -1, []])
+def test_invalid_max_entries_is_rejected(value: object) -> None:
+    with pytest.raises(ValueError, match="max_entries") as raised:
+        EventDeduplicator(max_entries=value)  # type: ignore[arg-type]
+    assert repr(value) in str(raised.value)
+
+
+def test_clear_empties_a_bounded_cache_without_disabling_the_bound() -> None:
+    dedup = EventDeduplicator(max_entries=2)
+    assert not dedup.is_duplicate("first")
+    assert not dedup.is_duplicate("second")
+
+    dedup.clear()
+    assert len(dedup._seen_hashes) == 0
+    assert not dedup.is_duplicate("first")
+    assert not dedup.is_duplicate("second")
+    assert not dedup.is_duplicate("third")
+    assert dedup.is_duplicate("second")
+    assert dedup.is_duplicate("third")
+
+
+def test_unfingerprintable_payloads_neither_count_nor_evict_entries() -> None:
+    dedup = EventDeduplicator(max_entries=1)
+    opaque = object()
+
+    assert not dedup.is_duplicate({"opaque": opaque})
+    assert not dedup.is_duplicate({"opaque": opaque})
+    assert len(dedup._seen_hashes) == 0
+
+    assert not dedup.is_duplicate({"value": 1})
+    assert not dedup.is_duplicate({"opaque": opaque})
+    assert dedup.is_duplicate({"value": 1})
