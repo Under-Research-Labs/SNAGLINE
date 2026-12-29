@@ -188,9 +188,8 @@ class FailureRisk:
             self.superseded_step_ids, (list, tuple)
         ):
             raise ValueError(
-                "superseded_step_ids must be a tuple or list of step id strings; "
-                "must be a list or tuple, not "
-                f"{type(self.superseded_step_ids).__name__}"
+                "superseded_step_ids must be a list or tuple of step id strings; "
+                f"got {type(self.superseded_step_ids).__name__}"
             )
         normalized_ids = tuple(self.superseded_step_ids)
         object.__setattr__(self, "superseded_step_ids", normalized_ids)
