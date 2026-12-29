@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from collections import OrderedDict
 from pathlib import PurePath
 from typing import Any
@@ -103,12 +104,15 @@ class EventDeduplicator:
     When a new fingerprint exceeds the bound, the oldest inserted fingerprint is
     evicted first. Duplicate lookups do not refresh insertion order. Pass
     ``max_entries=None`` to retain fingerprints without a bound.
+
+    Concurrent calls to ``is_duplicate`` and ``clear`` are serialized.
     """
 
     def __init__(self, max_entries: int | None = DEFAULT_MAX_ENTRIES) -> None:
         """Create a deduplicator with an optional fingerprint-cache bound."""
         self._max_entries = _validate_max_entries(max_entries)
         self._seen_hashes: OrderedDict[str, None] = OrderedDict()
+        self._lock = threading.Lock()
 
     def is_duplicate(self, payload: Any) -> bool:
         """Check if payload digest has already been observed."""
@@ -118,13 +122,18 @@ class EventDeduplicator:
             # Forward payloads that cannot be fingerprinted safely.
             return False
         h = hashlib.sha256(normalized.encode()).hexdigest()
-        if h in self._seen_hashes:
-            return True
-        self._seen_hashes[h] = None
-        if self._max_entries is not None and len(self._seen_hashes) > self._max_entries:
-            self._seen_hashes.popitem(last=False)
-        return False
+        with self._lock:
+            if h in self._seen_hashes:
+                return True
+            self._seen_hashes[h] = None
+            if (
+                self._max_entries is not None
+                and len(self._seen_hashes) > self._max_entries
+            ):
+                self._seen_hashes.popitem(last=False)
+            return False
 
     def clear(self) -> None:
         """Reset seen hashes to release fingerprint cache memory."""
-        self._seen_hashes.clear()
+        with self._lock:
+            self._seen_hashes.clear()

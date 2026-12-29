@@ -1,5 +1,6 @@
 import hashlib
 import json
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -165,10 +166,10 @@ def test_bound_evicts_oldest_insertion_and_keeps_recent_duplicates() -> None:
 def test_max_entries_none_explicitly_keeps_an_unbounded_cache() -> None:
     dedup = EventDeduplicator(max_entries=None)
 
-    for n in range(1_100):
+    for n in range(10_001):
         assert not dedup.is_duplicate({"n": n})
 
-    assert len(dedup._seen_hashes) == 1_100
+    assert len(dedup._seen_hashes) == 10_001
     assert dedup.is_duplicate({"n": 0})
 
 
@@ -204,3 +205,52 @@ def test_unfingerprintable_payloads_neither_count_nor_evict_entries() -> None:
     assert not dedup.is_duplicate({"value": 1})
     assert not dedup.is_duplicate({"opaque": opaque})
     assert dedup.is_duplicate({"value": 1})
+
+
+def test_concurrent_same_payload_is_reported_new_once() -> None:
+    dedup = EventDeduplicator(max_entries=32)
+    worker_count = 16
+    start = threading.Barrier(worker_count)
+    results: list[bool] = []
+
+    def worker() -> None:
+        start.wait()
+        results.append(dedup.is_duplicate({"same": "payload"}))
+
+    threads = [threading.Thread(target=worker) for _ in range(worker_count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert results.count(False) == 1
+    assert results.count(True) == worker_count - 1
+
+
+def test_concurrent_insertions_and_clear_keep_the_bound_without_errors() -> None:
+    dedup = EventDeduplicator(max_entries=8)
+    worker_count = 8
+    start = threading.Barrier(worker_count)
+    errors: list[BaseException] = []
+
+    def worker(worker_id: int) -> None:
+        start.wait()
+        try:
+            for n in range(500):
+                dedup.is_duplicate((worker_id, n))
+                if n % 3 == 0:
+                    dedup.clear()
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=worker, args=(worker_id,))
+        for worker_id in range(worker_count)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert len(dedup._seen_hashes) <= 8
