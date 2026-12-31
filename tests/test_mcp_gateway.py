@@ -336,3 +336,45 @@ def test_mcp_gateway_rejects_non_boolean_fail_closed_issue_1259(bad: object) -> 
 @pytest.mark.parametrize("value", [True, False])
 def test_mcp_gateway_accepts_boolean_fail_closed_issue_1259(value: bool) -> None:
     assert McpSecurityGateway(fail_closed=value).fail_closed is value
+
+
+@pytest.mark.parametrize("bad", [object(), "policy", 123, {"default_decision": "allow"}, []])
+def test_mcp_gateway_rejects_invalid_policy_at_construction(bad: object) -> None:
+    with pytest.raises(ValueError, match=r"policy must be a Policy instance or None"):
+        McpSecurityGateway(policy=bad)
+
+
+@pytest.mark.parametrize("bad", [object(), 123, 3.5, ["policy.yaml"], {"path": "policy.yaml"}])
+def test_mcp_gateway_rejects_invalid_policy_path_at_construction(bad: object) -> None:
+    with pytest.raises(ValueError, match=r"policy_path must be a str, os.PathLike or None"):
+        McpSecurityGateway(policy_path=bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", [object(), "engine", 123, {"score": 1}])
+def test_mcp_gateway_rejects_invalid_scoring_engine_at_construction(bad: object) -> None:
+    with pytest.raises(ValueError, match=r"scoring_engine must be a SecurityScoringEngine"):
+        McpSecurityGateway(scoring_engine=bad)
+
+
+def test_mcp_gateway_accepts_valid_collaborators_at_construction(tmp_path) -> None:
+    from pathlib import Path
+
+    from snagline.security_scoring import SecurityScoringEngine
+
+    policy = Policy(default_decision="allow")
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({"default_decision": "allow"}), encoding="utf-8")
+    engine = SecurityScoringEngine()
+
+    gw = McpSecurityGateway(policy=policy, scoring_engine=engine)
+    assert gw.policy is policy and gw.scoring_engine is engine
+    assert gw.evaluate("Read", {})["policy_configured"] is True
+
+    gw_path = McpSecurityGateway(policy_path=path)
+    assert gw_path.policy_path is path
+    assert gw_path.evaluate("Read", {})["allowed"] is True
+
+    gw_str = McpSecurityGateway(policy_path=str(path))
+    assert gw_str.evaluate("Read", {})["allowed"] is True
+
+    assert Path(gw_path.policy_path).is_file()

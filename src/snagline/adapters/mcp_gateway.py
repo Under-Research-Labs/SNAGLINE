@@ -22,10 +22,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from os import PathLike
 from typing import Any
 
-from snagline.authorize import ToolRequest
+from snagline.authorize import Policy, ToolRequest
 from snagline.security_policy import PolicyValidationError
+from snagline.security_scoring import SecurityScoringEngine
 
 ACTION_MAP: dict[str, str] = {
     "read_file": "read",
@@ -124,6 +126,20 @@ class McpSecurityGateway:
         if not isinstance(fail_closed, bool):
             raise ValueError(
                 f"fail_closed must be a boolean; got {type(fail_closed).__name__}"
+            )
+        if policy is not None and not isinstance(policy, Policy):
+            raise ValueError(
+                f"policy must be a Policy instance or None; got {type(policy).__name__}"
+            )
+        if policy_path is not None and not isinstance(policy_path, (str, PathLike)):
+            raise ValueError(
+                "policy_path must be a str, os.PathLike or None; "
+                f"got {type(policy_path).__name__}"
+            )
+        if scoring_engine is not None and not isinstance(scoring_engine, SecurityScoringEngine):
+            raise ValueError(
+                "scoring_engine must be a SecurityScoringEngine instance or None; "
+                f"got {type(scoring_engine).__name__}"
             )
         self.policy = policy
         self.policy_path = policy_path
