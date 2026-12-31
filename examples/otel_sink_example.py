@@ -65,7 +65,9 @@ def main() -> None:
         except ImportError:
             parser.error("OTLP export requires pip install 'snagline[otel]'")
         OpenTelemetrySink(endpoint=args.endpoint).emit(risk)
-        print("Export attempted. Check your collector for snagline.failure_risk.")
+        print(
+            "Check your collector for snagline.failure_risk and the logs for setup errors."
+        )
         return
 
     exporter = MemoryExporter()

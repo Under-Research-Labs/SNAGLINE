@@ -33,7 +33,7 @@ python -m pip install 'snagline[otel]'
 python examples/otel_sink_example.py --endpoint http://localhost:4318/v1/traces
 ```
 
-Look for `snagline.failure_risk` at the collector. The example reports an export attempt. A successful process exit alone does not confirm delivery.
+Look for `snagline.failure_risk` at the collector. If it is missing, check the logs. Setup can fail before the sink sends a request, and the example can still exit successfully.
 
 ## Connect an application
 
