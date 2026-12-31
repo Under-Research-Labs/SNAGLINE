@@ -717,7 +717,19 @@ class SecurityAuditLog:
                     start_size = (
                         self.log_path.stat().st_size if self.log_path.exists() else 0
                     )
-                    with open(self.log_path, "a", encoding="utf-8") as f:
+                    # Create the log owner-only on POSIX: it records tool
+                    # names, policy ids and decisions, so other local users
+                    # must not read it on a shared host. The mode applies
+                    # only when the file is created; an existing log keeps
+                    # the permissions it already has, rather than being
+                    # chmodded silently. On Windows the mode bits are not
+                    # enforced and the same call is safe (#1343).
+                    fd = os.open(
+                        self.log_path,
+                        os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                        0o600,
+                    )
+                    with os.fdopen(fd, "a", encoding="utf-8") as f:
                         f.write(json.dumps(record.to_dict()) + "\n")
                 except OSError as err:
                     persisted = False
