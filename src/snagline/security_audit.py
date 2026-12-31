@@ -724,12 +724,17 @@ class SecurityAuditLog:
                     # the permissions it already has, rather than being
                     # chmodded silently. On Windows the mode bits are not
                     # enforced and the same call is safe (#1343).
-                    fd = os.open(
-                        self.log_path,
-                        os.O_WRONLY | os.O_CREAT | os.O_APPEND,
-                        0o600,
-                    )
-                    with os.fdopen(fd, "a", encoding="utf-8") as f:
+                    try:
+                        os.close(
+                            os.open(
+                                self.log_path,
+                                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                                0o600,
+                            )
+                        )
+                    except FileExistsError:
+                        pass
+                    with open(self.log_path, "a", encoding="utf-8") as f:
                         f.write(json.dumps(record.to_dict()) + "\n")
                 except OSError as err:
                     persisted = False
