@@ -18,6 +18,9 @@ def test_soak_report_covers_the_whole_stream():
 
     assert stats["n"] == 2_000
     assert stats["events_ingested"] == 2_000
+    # Percentiles come from individual steps after the 500-step warm-up,
+    # not from a handful of block averages.
+    assert stats["latency_samples"] == 1_500
     assert stats["median_us"] > 0
     assert stats["p95_us"] >= stats["median_us"]
     assert stats["p99_us"] >= stats["p95_us"]

@@ -209,12 +209,11 @@ def _percentile(ordered: list[float], fraction: float) -> float:
 def run_soak(n: int = 100_000, block: int = 2_000) -> dict:
     """Ingest ``n`` deterministic steps through every detector together.
 
-    Latency is measured per block of ``block`` steps (event construction
-    included, the same full path the overhead benchmark headlines). The
-    median, p95, and p99 are percentiles of those block averages, not of
-    individual steps: timing every step would add a perf_counter call to a
-    path that costs tens of microseconds. The first block is discarded as
-    warm-up when there is more than one. Peak memory is the tracemalloc
+    Latency is timed per step (event construction included, the same full
+    path the overhead benchmark headlines), so the median, p95, and p99
+    are percentiles of individual steps and a slow step cannot hide inside
+    a block average. The first ``block`` steps are discarded as warm-up
+    when the run is longer than that. Peak memory is the tracemalloc
     peak over a separate leg of the same length, setup included, so the
     tracer does not distort the latency numbers and later state growth is
     not cut off.
@@ -227,18 +226,15 @@ def run_soak(n: int = 100_000, block: int = 2_000) -> dict:
     monitor = Monitor(detectors, [sink], fail_open=False, config=config)
 
     per_step_us: list[float] = []
-    for start in range(0, n, block):
-        end = min(start + block, n)
-        t0 = time.perf_counter()
-        for i in range(start, end):
-            monitor.ingest(_make_event(i))
-        elapsed = time.perf_counter() - t0
-        per_step_us.append(elapsed / (end - start) * 1e6)
+    for i in range(n):
+        t0 = time.perf_counter_ns()
+        monitor.ingest(_make_event(i))
+        per_step_us.append((time.perf_counter_ns() - t0) / 1_000)
     # Judge the finished episode too: the silent-abort completion check
     # only runs from end_episode, so without this its risks never count.
     monitor.end_episode("soak")
-    if len(per_step_us) > 1:
-        per_step_us = per_step_us[1:]
+    if len(per_step_us) > block:
+        per_step_us = per_step_us[block:]
 
     # Peak tracked memory on a separate leg with a fresh monitor, same
     # length as the latency leg. tracemalloc slows ingestion several-fold,
@@ -276,6 +272,7 @@ def run_soak(n: int = 100_000, block: int = 2_000) -> dict:
         "block": block,
         "detectors": [type(d).__name__ for d in detectors],
         "skipped": skipped,
+        "latency_samples": len(per_step_us),
         "median_us": statistics.median(per_step_us),
         "p95_us": _percentile(ordered, 0.95),
         "p99_us": _percentile(ordered, 0.99),
@@ -303,9 +300,9 @@ def main() -> None:
     print(f"  detectors      : {', '.join(stats['detectors'])}")
     for name in stats["skipped"]:
         print(f"  skipped        : {name}")
-    print(f"  median         : {stats['median_us']:.2f} us/step (block avg)")
-    print(f"  p95            : {stats['p95_us']:.2f} us/step (block avg)")
-    print(f"  p99            : {stats['p99_us']:.2f} us/step (block avg)")
+    print(f"  median         : {stats['median_us']:.2f} us/step")
+    print(f"  p95            : {stats['p95_us']:.2f} us/step")
+    print(f"  p99            : {stats['p99_us']:.2f} us/step")
     print(
         f"  peak memory    : {stats['peak_memory_bytes'] / 1e6:.2f} MB "
         f"(tracked, {stats['memory_steps']} steps)"
