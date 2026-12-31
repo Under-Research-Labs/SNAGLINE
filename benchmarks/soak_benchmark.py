@@ -52,9 +52,13 @@ def _make_event(i: int) -> StepEvent:
     """One deterministic synthetic step.
 
     Mostly healthy varied tool calls. Every 500-step stretch ends with a
-    short error burst, a repeated signature, and a duplicate side effect, so
-    the cascade, loop, and side-effect paths do real work too. A compaction
-    with its constraint re-confirmed lands every 1,000 steps.
+    duplicate side effect, a 30-step stretch of one identical action (long
+    enough for the loop, stall, and meltdown low-entropy paths), and a short
+    error burst, so those paths do real work too. The
+    config sets an episode token budget the stream crosses, so the
+    token-runaway budget envelope fires its warning and breach. A
+    compaction with its constraint re-confirmed lands
+    every 1,000 steps.
     """
     timestamp = i * 0.05
     if i % 1000 == 999:
@@ -78,8 +82,8 @@ def _make_event(i: int) -> StepEvent:
     phase = i % 500
     tool = _TOOLS[i % len(_TOOLS)]
     error = phase >= 490
-    repeated = 480 <= phase < 490
-    side_effect = phase in (470, 471)
+    repeated = 460 <= phase < 490
+    side_effect = phase in (450, 451)
     return StepEvent(
         step_id=str(i),
         episode_id="soak",
@@ -87,10 +91,10 @@ def _make_event(i: int) -> StepEvent:
         action_type="tool_call",
         action_signature=make_signature(
             "tool_call",
-            "charge" if side_effect else tool,
+            "charge" if side_effect else "search" if repeated else tool,
             "same" if repeated or side_effect else str(i),
         ),
-        tool_name="charge" if side_effect else tool,
+        tool_name="charge" if side_effect else "search" if repeated else tool,
         latency_ms=100.0 + (i % 5),
         error=error,
         error_type="TimeoutError" if error else None,
@@ -116,6 +120,10 @@ def _soak_config() -> Config:
         compaction_tripwire_enabled=True,
         window_scale_steps=250,
         max_window=2048,
+        cusum_refit_every=1000,
+        # Crossed partway through even a short run, so the budget envelope
+        # warning and breach both dispatch to the sink.
+        episode_token_budget=500_000,
     )
 
 
@@ -162,7 +170,9 @@ def _build_detectors(config: Config) -> tuple[list, list[str]]:
         from snagline.ml.esn_ensemble import EsnCusumDetector
 
         detectors.append(EsnCusumDetector(baseline=baseline))
-    except Exception:
+    except ImportError:
+        # Only a missing extra is a skip. A broken detector that imports
+        # fine but fails to construct should stop the soak, not pass it.
         skipped.append("EsnCusumDetector (ml extra not installed)")
     try:
         from snagline.drift.goal_drift import SemanticGoalDriftDetector
@@ -174,7 +184,7 @@ def _build_detectors(config: Config) -> tuple[list, list[str]]:
             detectors.append(SemanticGoalDriftDetector(baseline, config=config))
         else:
             skipped.append("SemanticGoalDriftDetector (no fitted embedding centroid)")
-    except Exception:
+    except ImportError:
         skipped.append("SemanticGoalDriftDetector (drift extra not installed)")
     return detectors, skipped
 
@@ -200,10 +210,14 @@ def run_soak(n: int = 100_000, block: int = 2_000) -> dict:
     """Ingest ``n`` deterministic steps through every detector together.
 
     Latency is measured per block of ``block`` steps (event construction
-    included, the same full path the overhead benchmark headlines) and
-    reported as median, p95, and p99 microseconds per step. Peak memory is
-    the tracemalloc peak over a separate short leg, so the tracer does not
-    distort the latency numbers.
+    included, the same full path the overhead benchmark headlines). The
+    median, p95, and p99 are percentiles of those block averages, not of
+    individual steps: timing every step would add a perf_counter call to a
+    path that costs tens of microseconds. The first block is discarded as
+    warm-up when there is more than one. Peak memory is the tracemalloc
+    peak over a separate leg of the same length, setup included, so the
+    tracer does not distort the latency numbers and later state growth is
+    not cut off.
     """
     if n < 1 or block < 1:
         raise ValueError(f"n and block must be >= 1, got n={n}, block={block}")
@@ -220,22 +234,34 @@ def run_soak(n: int = 100_000, block: int = 2_000) -> dict:
             monitor.ingest(_make_event(i))
         elapsed = time.perf_counter() - t0
         per_step_us.append(elapsed / (end - start) * 1e6)
+    # Judge the finished episode too: the silent-abort completion check
+    # only runs from end_episode, so without this its risks never count.
+    monitor.end_episode("soak")
+    if len(per_step_us) > 1:
+        per_step_us = per_step_us[1:]
 
-    # Peak tracked memory on a separate short leg with a fresh monitor.
-    # tracemalloc slows ingestion several-fold, so running it during the
-    # latency leg would report the tracer's cost, not the detectors'.
-    memory_steps = min(n, 10_000)
-    memory_detectors, _ = _build_detectors(config)
-    memory_monitor = Monitor(
-        memory_detectors, [_CountingSink()], fail_open=False, config=config
-    )
-    tracemalloc.start()
+    # Peak tracked memory on a separate leg with a fresh monitor, same
+    # length as the latency leg. tracemalloc slows ingestion several-fold,
+    # so running it during the latency leg would report the tracer's cost,
+    # not the detectors'. Tracing starts before setup so detector and
+    # monitor allocations count, and a caller who was already tracing keeps
+    # their tracer: only stop what this run started.
+    memory_steps = n
+    started_tracing = not tracemalloc.is_tracing()
+    if started_tracing:
+        tracemalloc.start()
     try:
+        memory_detectors, _ = _build_detectors(config)
+        memory_monitor = Monitor(
+            memory_detectors, [_CountingSink()], fail_open=False, config=config
+        )
         for i in range(memory_steps):
             memory_monitor.ingest(_make_event(i))
+        memory_monitor.end_episode("soak")
         _, peak = tracemalloc.get_traced_memory()
     finally:
-        tracemalloc.stop()
+        if started_tracing:
+            tracemalloc.stop()
 
     metrics = monitor.metrics()
     ordered = sorted(per_step_us)
@@ -277,9 +303,9 @@ def main() -> None:
     print(f"  detectors      : {', '.join(stats['detectors'])}")
     for name in stats["skipped"]:
         print(f"  skipped        : {name}")
-    print(f"  median         : {stats['median_us']:.2f} us/step")
-    print(f"  p95            : {stats['p95_us']:.2f} us/step")
-    print(f"  p99            : {stats['p99_us']:.2f} us/step")
+    print(f"  median         : {stats['median_us']:.2f} us/step (block avg)")
+    print(f"  p95            : {stats['p95_us']:.2f} us/step (block avg)")
+    print(f"  p99            : {stats['p99_us']:.2f} us/step (block avg)")
     print(
         f"  peak memory    : {stats['peak_memory_bytes'] / 1e6:.2f} MB "
         f"(tracked, {stats['memory_steps']} steps)"

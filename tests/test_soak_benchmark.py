@@ -22,8 +22,19 @@ def test_soak_report_covers_the_whole_stream():
     assert stats["p95_us"] >= stats["median_us"]
     assert stats["p99_us"] >= stats["p95_us"]
     assert stats["peak_memory_bytes"] > 0
-    # Every risk the monitor emitted reached the in-memory sink.
+    # Every risk the monitor emitted reached the in-memory sink, and the
+    # stream really produced some: a soak whose detectors never fire
+    # would pass the equality above at zero.
+    assert stats["risks"] > 0
     assert stats["risks"] == stats["sink_risks"]
+    assert {
+        "loop",
+        "stall",
+        "error_cascade",
+        "token_runaway",
+        "budget_breach",
+        "silent_abort",
+    } <= set(stats["risks_by_trigger"])
     assert stats["detector_errors"] == 0
     assert stats["sink_errors"] == 0
     assert stats["passed"] is True
@@ -50,8 +61,12 @@ def test_soak_enables_the_opt_in_detectors():
         "SideEffectGuardDetector",
         "CompactionTripwireDetector",
     } <= enabled
-    # Optional extras are reported, never silently dropped.
-    assert isinstance(stats["skipped"], list)
+    # Optional extras are reported, never silently dropped. Semantic
+    # goal-drift always skips here: the synthetic baseline carries no
+    # fitted embedding centroid.
+    assert any(
+        name.startswith("SemanticGoalDriftDetector") for name in stats["skipped"]
+    )
 
 
 def test_soak_stream_is_deterministic():
@@ -77,3 +92,17 @@ def test_soak_fails_clearly_when_a_detector_raises(monkeypatch):
     )
     with pytest.raises(RuntimeError, match="detector exploded"):
         soak.run_soak(n=100, block=50)
+
+
+def test_soak_preserves_caller_tracemalloc():
+    import tracemalloc
+
+    from benchmarks.soak_benchmark import run_soak
+
+    tracemalloc.start()
+    try:
+        run_soak(n=200, block=100)
+        # The memory leg must not stop a tracer it did not start.
+        assert tracemalloc.is_tracing()
+    finally:
+        tracemalloc.stop()
