@@ -87,6 +87,7 @@ Run these commands from the repository root. Start with the first three examples
 | [Tool loop](examples/real_agent_demo.py) | Trigger a loop with scripted model responses and LangChain tools. | `PYTHONPATH=src python3 examples/real_agent_demo.py --mode loop` |
 | [Agent executor](examples/real_agent_executor_demo.py) | Trace errors through a LangChain 1.x agent built with `create_agent`. | `PYTHONPATH=src python3 examples/real_agent_executor_demo.py --mode error` |
 | [Live model](examples/real_time_llm_demo.py) | Observe a provider-backed agent calling tools with a latency fault. | `PYTHONPATH=src python3 examples/real_time_llm_demo.py --mode latency` |
+| [MCP gateway](examples/mcp_gateway_example.py) | Allow, deny and agent-scoped decisions from the MCP security gateway, recorded to a local audit log. | `PYTHONPATH=src python3 examples/mcp_gateway_example.py` |
 | [Live webhook](examples/real_time_webhook_demo.py) | Send risks from a failing tool to the local HTTP sidecar. | `PYTHONPATH=src python3 examples/real_time_webhook_demo.py --mode error` |
 
 For the LangChain examples, install `pip install -e ".[langchain]"`. The agent executor and live examples also need `pip install langchain`.
@@ -575,6 +576,7 @@ Sinks consume `FailureRisk` and escalate it. Only `FailureRisk` fields are ever 
 | **Batching** | `sinks/batching.py` | (built-in) | Buffer emissions and flush them on a background thread (interval or `max_batch`), with an optional `max_per_second` rate limit so bursts do not trip a destination's rate limiter. |
 | **Continuum** | `sinks/continuum_sink.py` | `snagline[continuum]` | Forwards risks into CONTINUUM as `REQUIRES_REVIEW` actions via `ActionLedger.flag_for_review` (issue #79); needs a resolvable action key per risk. |
 | **Heartbeat** | `sinks/heartbeat.py` | (built-in) | Not an escalation path: touches a liveness file's mtime per ingest so an external supervisor (cron, systemd, k8s probe) can detect a hung host (`snagline watch --heartbeat PATH`). |
+| **OpenTelemetry** | `sinks/otel.py` | `snagline[otel]` | Exports each qualifying `FailureRisk` as a content-free OpenTelemetry span (structural fields only). Accepts an injected tracer/provider/exporter, an OTLP endpoint, or uses the global tracer. Missing OpenTelemetry or a broken exporter fails open. |
 
 Custom sinks implement the `AlertSink` protocol:
 
@@ -714,7 +716,7 @@ The system is built on immutable dataclasses with a zero-dependency core. State 
 | **Schema** | `StepEvent`, `FailureRisk`, `Config` | Canonical data types (frozen dataclasses) |
 | **Orchestrator** | `Monitor` | Fail-open wrapper around detectors and sinks |
 | **Detectors** | `LoopDetector`, `ErrorCascadeDetector`, `LatencyAnomalyDetector` | Tier-1 failure detection (O(1) amortized) |
-| **Sinks** | `ConsoleSink`, `WebhookSink`, `SlackSink`, `PagerDutySink`, `LoggingSink`, `DedupSink`, `BatchingSink`, `ContinuumSink`, `HeartbeatSink` | Escalation paths (fire-and-forget) |
+| **Sinks** | `ConsoleSink`, `WebhookSink`, `SlackSink`, `PagerDutySink`, `LoggingSink`, `DedupSink`, `BatchingSink`, `ContinuumSink`, `HeartbeatSink`, `OpenTelemetrySink` | Escalation paths (fire-and-forget) |
 | **Adapters** | `raw.watch`, `SnaglineCallbackHandler`, `watch_graph`, Claude Code | Framework-specific event normalization |
 | **Server** | `http_server.py` | stdlib `ThreadingHTTPServer` sidecar for non-Python agents |
 | **CLI** | `cli.py` | `replay`, `bench`, `serve`, `watch`, `hook` commands |
@@ -861,6 +863,7 @@ SNAGLINE sits at the overlap of real-time monitoring, anomaly detection, and rel
 - **Alert spam under sustained anomalies.** The loop and error-cascade detectors emit a risk on every step while the triggering condition holds. Wrap a sink in `DedupSink` to suppress repeats within a cooldown window ([#4](https://github.com/Cyrax321/SNAGLINE/issues/4)).
 - **Slack delivery is fire-and-forget.** `SlackSink` posts to an incoming webhook with a short timeout; it never raises and never blocks `ingest()` for long.
 - **PagerDuty pages on-call.** `PagerDutySink` triggers a PagerDuty Events API v2 incident per qualifying `FailureRisk`, with an optional `min_severity` filter. Fire-and-forget and fail-open.
+- **OpenTelemetry export is optional.** `OpenTelemetrySink` exports only structural `FailureRisk` fields as spans, with an optional `min_severity` filter. Install `snagline[otel]` for the lazy OpenTelemetry imports; without it the sink constructs and logs once, then drops alerts fail-open.
 
 For a full account of what is verified, believed, and neither, see the [issue tracker](https://github.com/Under-Research-Labs/SNAGLINE/issues).
 
