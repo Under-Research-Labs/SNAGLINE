@@ -114,7 +114,9 @@ class SnaglineCallbackHandler(BaseCallbackHandler):
         self._clock = clock or time.perf_counter
         self._counter = itertools.count()
         self._runs: dict[str, dict] = {}
-        self._side_effect_tools: set[str] = validate_side_effect_tools(side_effect_tools)
+        self._side_effect_tools: set[str] = validate_side_effect_tools(
+            side_effect_tools
+        )
 
     def _emit(
         self,

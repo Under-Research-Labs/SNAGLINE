@@ -245,7 +245,9 @@ class _CrewAIStepCallback:
         # no meaningful epoch; detectors only consume in-process differences.
         self._clock = clock or time.perf_counter
         self._counter = itertools.count()
-        self._side_effect_tools: set[str] = validate_side_effect_tools(side_effect_tools)
+        self._side_effect_tools: set[str] = validate_side_effect_tools(
+            side_effect_tools
+        )
 
     def __call__(self, step: Any) -> None:
         d = _to_dict(step)

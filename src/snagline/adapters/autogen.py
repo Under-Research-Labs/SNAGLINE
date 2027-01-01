@@ -110,7 +110,9 @@ class SnaglineAutogenHandler:
         # no meaningful epoch; detectors only consume in-process differences.
         self._clock = clock or time.perf_counter
         self._counter = itertools.count()
-        self._side_effect_tools: set[str] = validate_side_effect_tools(side_effect_tools)
+        self._side_effect_tools: set[str] = validate_side_effect_tools(
+            side_effect_tools
+        )
 
     def observe(self, event: Any) -> list[StepEvent]:
         d = _to_dict(event)
