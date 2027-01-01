@@ -4,9 +4,10 @@ A single runbook for running `snagline serve` in front of an agent you do not
 control from Python: what to bind, how to authenticate, how to read health and
 metrics, how to size it, and how to upgrade it.
 
-The sidecar is a stdlib HTTP server with no runtime dependencies. Everything
-here uses only what ships in the tree; where a knob lives in `Config` and not on
-the command line, the environment variable is named.
+The sidecar is a stdlib HTTP server with no runtime dependencies in its default
+configuration. Two optional pieces are called out where they are needed: PyYAML
+for a YAML security policy, and redis-py for the Redis lock backend. Where a knob
+lives in `Config` and not on the command line, the environment variable is named.
 
 ## Deployment
 
@@ -16,8 +17,7 @@ Minimal start, bound to loopback:
 snagline serve --host 127.0.0.1 --port 8787
 ```
 
-It serves these routes (GET and POST; other methods answer 405 naming what the
-route allows):
+It serves these routes:
 
 | Route | Method | Purpose |
 |:--|:--|:--|
@@ -30,10 +30,21 @@ route allows):
 | `/metrics` | GET | Prometheus exposition (or `?format=classic`). |
 | `/health` | GET | Liveness, and the one route that is never auth-gated. |
 
+`HEAD` is accepted wherever `GET` is and answers the same status and headers with
+no body. A method the table does not list for a route in it (a `PUT`, a `DELETE`,
+`OPTIONS`, `TRACE`) answers 405 with `Allow: GET, HEAD, POST`, the same header for
+every route rather than the route's own methods. A `GET` or a `POST` a route does
+not take answers 404, not 405: `GET /events` is a 404, and so is a `POST` to
+`/directive` once its body is acceptable. Any method other than GET or POST on
+`/security/eval` is a 404 too, because that route is not in the sidecar's route
+table even though the handler serves it.
+
 Run it under a supervisor that restarts it (systemd, a container restart
-policy, launchd). The process is stateless apart from the risk buffer unless a
-state backend is configured, so a restart loses in-memory risk history and
-nothing else.
+policy, launchd). The monitoring state is process-local: the risk buffer, the
+metric counters, the detector state, the set of active episodes and the latest
+halt directive. A restart loses all of it, whether or not a state backend is
+configured, because the state backend shares episode locks and nothing else (see
+[State backend](#state-backend)).
 
 ```ini
 # /etc/systemd/system/snagline.service
@@ -42,7 +53,7 @@ Description=SNAGLINE sidecar
 After=network-online.target
 
 [Service]
-Environment=SNAGLINE_SERVE_AUTH_TOKEN=<token>
+EnvironmentFile=/etc/snagline/snagline.env
 ExecStart=/opt/snagline/bin/snagline serve --host 127.0.0.1 --port 8787
 Restart=always
 RestartSec=2
@@ -52,8 +63,22 @@ User=snagline
 WantedBy=multi-user.target
 ```
 
-Keep the token in the unit's environment rather than in `ExecStart`: `argv` is
-readable by every process on the host, the environment of a unit is not.
+Keep the token out of the unit file. A unit is normally world-readable, so
+`Environment=SNAGLINE_SERVE_AUTH_TOKEN=<token>` publishes the secret to every
+local user, and `systemctl show snagline` prints it back. `ExecStart` is worse:
+`argv` is readable by every process on the host. Put the token in an
+`EnvironmentFile` that only the service user can read, or in a systemd
+credential:
+
+```bash
+install -m 0600 -o snagline -g snagline /dev/null /etc/snagline/snagline.env
+printf 'SNAGLINE_SERVE_AUTH_TOKEN=%s\n' "$(cat /run/secrets/snagline-token)" \
+  > /etc/snagline/snagline.env
+```
+
+Either way the process environment is readable by the service user and by root
+through `/proc`, so the file mode and the service user are what keep the secret,
+not the fact that it is an environment variable rather than an argument.
 
 ## Network and TLS
 
@@ -103,11 +128,22 @@ new token in place and restart all senders and the sidecar together.
 ## Policy configuration
 
 `--policy` points at a JSON or YAML security policy used by
-`POST /security/eval`, and `SNAGLINE_POLICY` sets the same path:
+`POST /security/eval`:
 
 ```bash
-snagline serve --policy /etc/snagline/policy.yaml
+snagline serve --policy /etc/snagline/policy.json
 ```
+
+The flag has no environment fallback. `SNAGLINE_POLICY` is a different knob: it
+sets `Config.policy`, the enforcement mode, one of `observe`, `callback` or
+`halt_webhook`. Pointing it at a policy file does not configure
+`/security/eval`, and it fails startup validation with
+`policy must be one of 'observe', 'callback', 'halt_webhook'`.
+
+JSON is the dependency-free choice. A YAML policy needs PyYAML, which is not
+installed with the core package (`pip install pyyaml`, or the `dev` extra), and
+`snagline serve --policy` exits at startup with a message saying so when it is
+missing.
 
 The halt policy is separate and lives on the escalation path. `--halt-forward
 URL` enables it: every risk at or above `--min-severity-for-halt` (default
@@ -117,7 +153,10 @@ directive, readable by a host at `GET /directive`. `--halt-timeout` (default
 0.25 seconds) bounds the round trip, and a timeout or an error fails open to
 `continue`. Treat the halt endpoint as privileged: it can pause the agent.
 `SNAGLINE_HALT_URL` and `SNAGLINE_MIN_SEVERITY_FOR_HALT` set the same values
-from the environment.
+from the environment, but `SNAGLINE_HALT_URL` on its own forwards nothing: halt
+forwarding needs the enforcement mode as well, so set
+`SNAGLINE_POLICY=halt_webhook` beside it. With the default mode the URL is
+configured and unused.
 
 Escalation sinks are chosen with `--sink`:
 
@@ -164,7 +203,12 @@ The series to alert on:
 - `snagline_risks_total{trigger,severity}` by trigger, to see which detector is
   carrying the noise.
 - `snagline_episodes_active` climbing without `/episodes/end` calls: the host
-  is not closing episodes, and the gauge will drift up.
+  is not closing episodes, and the gauge will drift up. The gauge counts distinct
+  ids seen since start, bounded at 10,000 entries with the least recently seen id
+  evicted, so it plateaus rather than growing without limit; a second signal is
+  needed once it reaches the cap. With `--episode-ttl-seconds` set it counts ids
+  seen within the TTL instead, and an episode that is never closed drops out of it
+  quietly, so the gauge alone no longer shows a missing `/episodes/end`.
 
 ### Pairing with a heartbeat
 
@@ -179,8 +223,12 @@ snagline watch --follow --file /var/log/agent/events.jsonl \
 ```
 
 The file's mtime is touched on every ingest and on every idle follow-poll, so a
-stale mtime means the host is silent. A cron entry, a systemd timer or a
-Kubernetes probe can then alert on it:
+stale mtime means the watcher stopped polling, not that the agent stopped
+producing events: a watcher that is still running keeps the mtime fresh while the
+event file sits unchanged. Treat it as liveness for the watch process. To catch a
+silent producer, alert on the event file's own mtime, or on
+`snagline_events_total` not moving, rather than on the heartbeat. A cron entry, a
+systemd timer or a Kubernetes probe can alert on a stale heartbeat file:
 
 ```bash
 # /etc/cron.d/snagline-heartbeat
@@ -194,15 +242,18 @@ For a host that posts to `POST /events` rather than writing a file, scrape
 
 | Knob | Default | What it bounds |
 |:--|:--|:--|
-| `--max-body-bytes` | 1000000 | POST body size; larger bodies get 413. Must be positive, and 0 rejects every POST rather than meaning unlimited. |
+| `--max-body-bytes` | 1000000 | POST body size; larger bodies get 413. Must be positive: `--max-body-bytes 0` exits at startup with status 2, because there is no unlimited value. |
 | `--read-timeout` | 30 | Socket read timeout; a stalled sender is closed. Also `SNAGLINE_SERVER_READ_TIMEOUT` or `Config.server_read_timeout`. |
 | `--episode-ttl-seconds` | disabled | Expiry for episode ids not seen for this long; 0 disables it. Also `SNAGLINE_EPISODE_TTL_SECONDS` or `Config.episode_ttl_seconds`. |
 | `--max-risks` | 1000 | How many risks are retained for `GET /risks`. |
 
-The sidecar is a single stdlib HTTP server with one thread per connection and
-no external client libraries, so its footprint is small: size it for the
-request rate rather than for memory, and raise `--max-body-bytes` only when a
-payload is actually being turned away with 413.
+The sidecar is a single stdlib `ThreadingHTTPServer` with one thread per
+connection and no cap on concurrent connections, so a slow or stalled client
+holds a thread and a socket for as long as it stays connected. Size it for the
+concurrency you expect as well as for the request rate: threads and their stacks,
+open sockets, and the `--read-timeout` that eventually reclaims a stalled one.
+Raise `--max-body-bytes` only when a payload is actually being turned away with
+413.
 
 Episode TTL is worth setting on a long-lived sidecar. Without it,
 `snagline_episodes_active` only falls when a host calls `/episodes/end`, and a
@@ -210,16 +261,37 @@ host that crashes mid-episode leaves its ids counted forever. Note the TTL is a
 wall-clock value with monotonic expiry, so replayed traffic can resurrect a
 stale id.
 
-For multi-process or multi-host deployments, `SNAGLINE_STATE_BACKEND`
-(`memory` or `redis`, default `memory`, read by `snagline.state`) selects a
-shared state backend; `SNAGLINE_STATE_REDIS_URL` and
-`SNAGLINE_STATE_REDIS_LOCK_TIMEOUT` configure the Redis one.
+### State backend
+
+`SNAGLINE_STATE_BACKEND` (`memory` or `redis`, default `memory`) picks where
+per-episode locks live; `SNAGLINE_STATE_REDIS_URL` and
+`SNAGLINE_STATE_REDIS_LOCK_TIMEOUT` configure the Redis one. These three are read
+by `snagline.state`, not by `Config`, so they do not appear in `snagline serve
+--help`; set them in the service environment.
+
+Redis coordinates episode locks across processes. It does not persist or share
+the risks, the metrics, the detector state, the active episodes or the last
+directive: those stay in each process, so a restart still loses them, and two
+workers handling one episode keep separate histories for it. Use it to stop two
+processes from working the same episode at once, not to keep state alive across
+a restart.
+
+redis-py is an optional dependency (`pip install redis`; there is no
+`snagline[redis]` extra). With the client missing, or with
+`SNAGLINE_STATE_REDIS_URL` unset or unparseable, the backend logs a warning and
+falls back to in-memory locks, so check the startup log rather than assuming the
+Redis backend is in use.
 
 ## Log format
 
-`SNAGLINE_LOG_FORMAT=json` switches the sidecar's log lines to JSON and adds a
-`LoggingSink` alongside the console sink, which is what a log pipeline wants.
-Leave it unset for human-readable lines.
+`SNAGLINE_LOG_FORMAT=json` adds a `LoggingSink` beside the default console sink,
+so every risk that reaches the console is also written as one JSON record. It
+does not convert the sidecar's other log lines: the startup banner, request
+warnings and tracebacks stay as they are. It is also only wired into the default
+console sink pair, so an explicit `--sink webhook`, `slack` or `pagerduty` does
+not get the JSON record. For a pipeline that needs JSON only, ship the console
+output as it is and read risks from the webhook sink instead. Leave the knob
+unset for human-readable lines.
 
 ## Upgrade and rollback
 
@@ -228,9 +300,14 @@ Releases are tagged and the changelog is assembled from fragments under
 `pyproject.toml` agree in every release. Upgrading is:
 
 ```bash
-pip install --upgrade "snagline[dev]"
+pip install --upgrade snagline
 snagline --version
 ```
+
+The `dev` extra is for working on SNAGLINE, not for running it: it installs
+pytest, pytest-cov, ruff, mypy and PyYAML into the same environment. Install it
+only where you are running the test suite or linting, and install PyYAML on its
+own if a YAML policy is the only thing you need from that list.
 
 Before upgrading a production sidecar, check the release notes for changes to
 the route surface, the metric names, and the config keys. The metric names are
@@ -238,9 +315,9 @@ a scrape contract: renaming a series breaks dashboards and alerts silently, so
 a rename lands with a note in the changelog rather than as a surprise.
 
 Rolling back is a reinstall of the previous version and a restart; there is no
-on-disk migration to undo in the default configuration. If a state backend is
-configured, check its release notes separately, since that state outlives the
-process.
+on-disk migration to undo. Nothing the sidecar writes outlives the process except
+the Redis episode locks, which expire on their own and are re-created by
+whichever process takes the episode next.
 
 ## See also
 
