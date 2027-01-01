@@ -368,3 +368,33 @@ def test_mcp_gateway_accepts_valid_policy_path_and_scoring_engine(tmp_path) -> N
     assert gw.policy is policy
     assert gw.policy_path == p_file
     assert gw.scoring_engine is engine
+
+
+@pytest.mark.parametrize("bad_context", [["bad"], [], "not-a-mapping", "", 123, None])
+def test_mcp_tool_request_rejects_non_mapping_context(bad_context: object) -> None:
+    with pytest.raises(ValueError, match="context"):
+        McpToolRequest("read", {}, context=bad_context)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_context", [["bad"], [], "bad", "", 123])
+def test_mcp_gateway_evaluate_rejects_non_mapping_context(
+    bad_context: object,
+) -> None:
+    gw = McpSecurityGateway()
+    with pytest.raises(ValueError, match="context"):
+        gw.evaluate("read", {}, context=bad_context)  # type: ignore[arg-type]
+
+
+def test_mcp_gateway_evaluate_accepts_none_and_valid_mapping_context() -> None:
+    from types import MappingProxyType
+
+    gw = McpSecurityGateway()
+    assert gw.evaluate("read", {}, context=None)["decision"] == "allow"
+    assert (
+        gw.evaluate("read", {}, context=MappingProxyType({"trace_id": "t-1"}))[
+            "decision"
+        ]
+        == "allow"
+    )
+    req = McpToolRequest("read", {}, context=MappingProxyType({"k": "v"}))
+    assert dict(req.context) == {"k": "v"}
