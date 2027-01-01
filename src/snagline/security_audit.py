@@ -20,6 +20,7 @@ decisions, rule findings, and request metadata.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -724,7 +725,7 @@ class SecurityAuditLog:
                     # the permissions it already has, rather than being
                     # chmodded silently. On Windows the mode bits are not
                     # enforced and the same call is safe (#1343).
-                    try:
+                    with contextlib.suppress(FileExistsError):
                         os.close(
                             os.open(
                                 self.log_path,
@@ -732,8 +733,6 @@ class SecurityAuditLog:
                                 0o600,
                             )
                         )
-                    except FileExistsError:
-                        pass
                     with open(self.log_path, "a", encoding="utf-8") as f:
                         f.write(json.dumps(record.to_dict()) + "\n")
                 except OSError as err:
