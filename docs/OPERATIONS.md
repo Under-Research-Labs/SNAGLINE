@@ -31,13 +31,11 @@ It serves these routes:
 | `/health` | GET | Liveness, and the one route that is never auth-gated. |
 
 `HEAD` is accepted wherever `GET` is and answers the same status and headers with
-no body. A method the table does not list for a route in it (a `PUT`, a `DELETE`,
-`OPTIONS`, `TRACE`) answers 405 with `Allow: GET, HEAD, POST`, the same header for
-every route rather than the route's own methods. A `GET` or a `POST` a route does
-not take answers 404, not 405: `GET /events` is a 404, and so is a `POST` to
-`/directive` once its body is acceptable. Any method other than GET or POST on
-`/security/eval` is a 404 too, because that route is not in the sidecar's route
-table even though the handler serves it.
+no body. A method a route does not accept, including a wrong `GET`, `HEAD` or
+`POST`, answers 405 with an `Allow` header listing exactly the methods that route
+accepts. Unknown routes answer 404. With a token configured, every route other
+than `/health` checks the token before answering 404 or 405, so an unauthenticated
+caller cannot probe which routes exist.
 
 Run it under a supervisor that restarts it (systemd, a container restart
 policy, launchd). The monitoring state is process-local: the risk buffer, the
