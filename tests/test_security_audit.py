@@ -1033,6 +1033,38 @@ def test_verify_audit_log_file_non_utf8_returns_false(tmp_path: Path) -> None:
     assert "UTF-8" in reason
 
 
+@pytest.mark.parametrize("bad_path", [123, None, ["audit.jsonl"], {}, object()])
+def test_verify_audit_log_file_rejects_invalid_path_types(bad_path: object) -> None:
+    """Non-string/non-PathLike file_path raises ValueError naming the field (#1377)."""
+    with pytest.raises(ValueError, match="file_path"):
+        verify_audit_log_file(bad_path)  # type: ignore[arg-type]
+
+
+def test_verify_audit_log_file_accepts_str_and_pathlike(tmp_path: Path) -> None:
+    log_file = tmp_path / "audit.jsonl"
+    log = SecurityAuditLog(log_path=log_file)
+    log.append("allow", "Read")
+
+    ok, reason = verify_audit_log_file(str(log_file))
+    assert ok is True and reason is None
+
+    class _CustomPath:
+        def __fspath__(self) -> str:
+            return str(log_file)
+
+    ok, reason = verify_audit_log_file(_CustomPath())
+    assert ok is True and reason is None
+
+
+def test_verify_audit_log_file_missing_file_returns_false_reason(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "does-not-exist.jsonl"
+    ok, reason = verify_audit_log_file(missing)
+    assert ok is False
+    assert reason is not None and "not found" in reason
+
+
 @pytest.mark.skipif(os.name != "posix", reason="mode bits are not enforced on Windows")
 def test_new_audit_log_and_manifest_are_owner_only(tmp_path: Path) -> None:
     """A newly created audit log is 0600 on POSIX, like its manifest (#1343)."""

@@ -893,7 +893,9 @@ class SecurityAuditLog:
             return list(self._records)
 
 
-def verify_audit_log_file(file_path: str | Path) -> tuple[bool, str | None]:
+def verify_audit_log_file(
+    file_path: str | os.PathLike[str],
+) -> tuple[bool, str | None]:
     """Standalone utility to verify hash-chain integrity of an audit log file on disk.
 
     Blank lines are tolerated (they are by :class:`SecurityAuditLog`'s loader
@@ -919,6 +921,11 @@ def verify_audit_log_file(file_path: str | Path) -> tuple[bool, str | None]:
     A log with no manifest keeps the chain-only guarantee: interior tampering
     is detected, a clean tail cut is not.
     """
+    if not isinstance(file_path, (str, os.PathLike)):
+        raise ValueError(
+            "file_path must be a string or an os.PathLike; "
+            f"got {type(file_path).__name__}"
+        )
     path = Path(file_path)
     if not path.exists():
         return False, f"Audit log file not found: {path}"
