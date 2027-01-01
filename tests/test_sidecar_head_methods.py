@@ -138,6 +138,16 @@ def test_wrong_get_or_post_drains_its_body_before_answering(
 
 
 @pytest.mark.parametrize(
+    ("method", "path"), [("GET", "/events"), ("PUT", "/events"), ("POST", "/directive")]
+)
+def test_wrong_method_drains_a_chunked_body_too(
+    server: int, method: str, path: str
+) -> None:
+    status, _, _ = _request(server, method, path, body=iter([b"x" * 4096] * 8))
+    assert status == 405
+
+
+@pytest.mark.parametrize(
     ("method", "path"),
     [("GET", "/events"), ("POST", "/directive"), ("GET", "/security/eval")],
 )

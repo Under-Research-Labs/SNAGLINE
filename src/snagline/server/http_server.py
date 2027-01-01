@@ -1566,6 +1566,8 @@ def make_handler(
                 return False
             if declared > 0:
                 self._discard_overcap_body(declared)
+            elif self._is_chunked():
+                self._drain_chunked_rest()
             return True
 
     _Handler.snagline_monitor = monitor
