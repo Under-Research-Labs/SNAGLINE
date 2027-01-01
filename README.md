@@ -82,6 +82,7 @@ Run these commands from the repository root. Start with the first three examples
 |---|---|---|
 | [Raw loop](examples/raw_loop_example.py) | Compare a retry loop, cascading errors and a latency spike with a clean run using `--healthy`. | `PYTHONPATH=src python3 examples/raw_loop_example.py`<br>`PYTHONPATH=src python3 examples/raw_loop_example.py --healthy` |
 | [Offline replay](examples/replay_offline_trajectory.py) | Replay a synthetic trajectory and inspect the risk summary. | `PYTHONPATH=src python3 examples/replay_offline_trajectory.py` |
+| [OpenTelemetry](examples/otel_sink_example.py) | Inspect a risk span in memory. See the [setup guide](docs/OPENTELEMETRY.md) for OTLP export. | `PYTHONPATH=src python3 examples/otel_sink_example.py` |
 | [Baseline to monitor](examples/baseline_to_monitor.py) | Fit a baseline on healthy steps, then compare healthy and drifting episodes. | `PYTHONPATH=src python3 examples/baseline_to_monitor.py` |
 | [LangChain callbacks](examples/langchain_example.py) | Watch repeated prompts to a fake model trigger loop detection. | `PYTHONPATH=src python3 examples/langchain_example.py` |
 | [Tool loop](examples/real_agent_demo.py) | Trigger a loop with scripted model responses and LangChain tools. | `PYTHONPATH=src python3 examples/real_agent_demo.py --mode loop` |
@@ -501,6 +502,16 @@ arm64, CPython 3.13.5). With window auto-scaling enabled the median stays
 2.39-2.40 us/step across max_window 512 and 2048, so the O(1) amortized
 contract holds as windows grow.
 
+For the combined cost of every shipped detector at once, including the
+opt-in ones, run the soak benchmark. It ingests a deterministic synthetic
+stream with window scaling on and reports per-step latency percentiles, peak
+tracked memory, and the total risk count. Optional extras that are not
+installed are named as skipped in the report:
+
+```bash
+python benchmarks/soak_benchmark.py
+```
+
 ## Framework Integration
 
 SNAGLINE plugs into agent frameworks without becoming one. Six adapters ship in `src/snagline/adapters/`, all optional installs so the core stays zero-dependency:
@@ -576,7 +587,7 @@ Sinks consume `FailureRisk` and escalate it. Only `FailureRisk` fields are ever 
 | **Batching** | `sinks/batching.py` | (built-in) | Buffer emissions and flush them on a background thread (interval or `max_batch`), with an optional `max_per_second` rate limit so bursts do not trip a destination's rate limiter. |
 | **Continuum** | `sinks/continuum_sink.py` | `snagline[continuum]` | Forwards risks into CONTINUUM as `REQUIRES_REVIEW` actions via `ActionLedger.flag_for_review` (issue #79); needs a resolvable action key per risk. |
 | **Heartbeat** | `sinks/heartbeat.py` | (built-in) | Not an escalation path: touches a liveness file's mtime per ingest so an external supervisor (cron, systemd, k8s probe) can detect a hung host (`snagline watch --heartbeat PATH`). |
-| **OpenTelemetry** | `sinks/otel.py` | `snagline[otel]` | Exports each qualifying `FailureRisk` as a content-free OpenTelemetry span (structural fields only). Accepts an injected tracer/provider/exporter, an OTLP endpoint, or uses the global tracer. Missing OpenTelemetry or a broken exporter fails open. |
+| [**OpenTelemetry**](docs/OPENTELEMETRY.md) | `sinks/otel.py` | `snagline[otel]` | Exports each qualifying `FailureRisk` as a content-free OpenTelemetry span (structural fields only). Accepts an injected tracer/provider/exporter, an OTLP endpoint, or uses the global tracer. Missing OpenTelemetry or a broken exporter fails open. |
 
 Custom sinks implement the `AlertSink` protocol:
 
@@ -750,12 +761,14 @@ from snagline import Monitor, StepEvent, FailureRisk, Config, make_signature, wa
 | `snagline replay trajectory.jsonl --summary` | Offline batch analysis |
 | `snagline bench` | Overhead benchmark (us/step) |
 | `snagline serve --port 8787` | HTTP sidecar for non-Python agents |
+| `snagline serve --check-config` | Run the full sidecar startup validation and exit 0/2 without binding a port or printing the listening banner (issue #1348) |
 | `snagline watch --sink webhook --webhook-url URL` | Live stdin mode |
 | `snagline watch --follow --file events.jsonl --heartbeat /var/run/snagline/hb` | Tail a file and leave liveness evidence an external supervisor can watch |
 | `snagline hook --url URL` | Command bridge (always exits 0) |
 | `snagline baseline run.jsonl --store-dir DIR --tenant acme` | Fit a healthy-run baseline (per-tool latency/error profile) and store it in a versioned, per-tenant store; `--list-versions` lists it, and `snagline baseline retrain --windows-dir DIR` refits from the newest window and atomically bumps the store pointer |
 | `snagline eval --tool Bash --action execute --resource "rm -rf /"` | Offline evaluation of a proposed tool request against the security policies (inspectors, policy verdict, risk score) |
 | `snagline validate-policy policy.json` | Validate a security policy file against the schema before deploying it (issue #647) |
+| `snagline verify-audit var/log/snagline_audit.jsonl` | Verify an on-disk audit log's hash chain and manifest witness without writing Python; `--json` prints `valid`, `error` and the path |
 
 Every command handles errors gracefully. `snagline hook` always exits 0 (fail-open by construction). `snagline watch` skips malformed lines and reports a summary.
 
