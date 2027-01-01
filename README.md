@@ -672,6 +672,26 @@ Add a native HTTP hook to `.claude/settings.json`:
 
 SNAGLINE maps the native hook payload itself: tool loops, error cascades (`PostToolUseFailure`), and latency (`Pre`/`Post` paired by `tool_use_id`) are detected with zero glue code.
 
+### Container (Docker)
+
+A supported `Dockerfile` builds the zero-dependency sidecar and runs
+`snagline serve --host 0.0.0.0 --port 8787` as the non-root `snagline` user,
+with `EXPOSE 8787` and a `HEALTHCHECK` against `GET /health`.
+`docker-compose.yml` shows a minimal service with environment configuration
+and commented config/policy mount examples; see
+[docs/OPERATIONS.md](docs/OPERATIONS.md) for build, run, and sample-event
+commands.
+
+```bash
+docker build -t snagline-sidecar .
+docker run --rm -p 127.0.0.1:8787:8787 snagline-sidecar
+# or: SNAGLINE_SERVE_AUTH_TOKEN=change-me docker compose up --build -d
+```
+
+Pass secrets at runtime (`-e` or your secret store), never as build
+arguments. Optional extras are opt-in at build time, for example
+`docker build --build-arg SNAGLINE_EXTRAS=otel -t snagline-sidecar:otel .`.
+
 ### Command bridge
 
 Any shell-capable framework can pipe hook payloads through the bridge:

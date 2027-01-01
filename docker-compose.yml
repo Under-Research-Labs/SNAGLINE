@@ -1,0 +1,26 @@
+services:
+  snagline:
+    build:
+      context: .
+      args:
+        SNAGLINE_EXTRAS: "${SNAGLINE_EXTRAS:-}"
+    image: snagline-sidecar:local
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      SNAGLINE_SERVE_AUTH_TOKEN: "${SNAGLINE_SERVE_AUTH_TOKEN:-}"
+      SNAGLINE_LOG_FORMAT: json
+      # Optional 12-factor detector tuning, for example:
+      # SNAGLINE_LOOP_REPEAT_THRESHOLD: "3"
+    # Optional: mount a config file and/or security policy instead of env vars.
+    # volumes:
+    #   - ./snagline-config.json:/etc/snagline/config.json:ro
+    #   - ./snagline-policy.json:/etc/snagline/policy.json:ro
+    # command: ["snagline", "serve", "--host", "0.0.0.0", "--port", "8787", "--config", "/etc/snagline/config.json", "--policy", "/etc/snagline/policy.json"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=2).status == 200 else 1)"]
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    restart: unless-stopped
