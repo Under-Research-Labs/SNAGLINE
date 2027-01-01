@@ -1392,10 +1392,12 @@ def test_server_constructors_reject_a_non_string_auth_token(bad: Any) -> None:
     monitor = Monitor.default(sinks=[])
     sinks_before = list(monitor._sinks)
     for construct in (make_handler, make_server, serve):
-        with pytest.raises(ValueError, match="auth_token must be") as excinfo:
+        with pytest.raises(ValueError) as excinfo:
             construct(monitor, auth_token=bad)
-        assert type(bad).__name__ in str(excinfo.value)
-        assert "secret" not in str(excinfo.value)
+        # The whole message, so that no part of the token can appear in it.
+        assert str(excinfo.value) == (
+            f"auth_token must be None or a string; got {type(bad).__name__}"
+        )
     assert list(monitor._sinks) == sinks_before
 
 
