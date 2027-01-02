@@ -784,6 +784,7 @@ from snagline import Monitor, StepEvent, FailureRisk, Config, make_signature, wa
 | `snagline eval --tool Bash --action execute --resource "rm -rf /"` | Offline evaluation of a proposed tool request against the security policies (inspectors, policy verdict, risk score) |
 | `snagline validate-policy policy.json` | Validate a security policy file against the schema before deploying it (issue #647) |
 | `snagline verify-audit var/log/snagline_audit.jsonl` | Verify an on-disk audit log's hash chain and manifest witness without writing Python; `--json` prints `valid`, `error` and the path |
+| `snagline --config PATH config show [--json]` | Print the resolved configuration (defaults < config file < `SNAGLINE_*` env) with credential-bearing values redacted (issue #1379) |
 
 Every command handles errors gracefully. `snagline hook` always exits 0 (fail-open by construction). `snagline watch` skips malformed lines and reports a summary.
 

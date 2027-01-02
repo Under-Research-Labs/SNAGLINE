@@ -1945,6 +1945,7 @@ $$('a[href^="#"]').forEach(function(a){
     addLine('  <span class="ac">eval</span>      - Evaluate a proposed tool request against security policies');
     addLine('  <span class="ac">validate-policy</span> - Validate a security policy file schema');
     addLine('  <span class="ac">verify-audit</span> - Verify an audit log file hash chain and manifest witness');
+    addLine('  <span class="ac">config</span>     - Print the resolved configuration with credentials redacted');
     addLine('  <span class="ac">clear</span>     - Clear terminal screen buffer');
     addLine('<span class="dm">This terminal animates the six real commands above and also responds to a demo-only </span><span class="ac">audit</span><span class="dm"> preset that visualizes the detector suite and fail-open guarantees; it is not a real snagline command (there is no `snagline audit`).</span>');
     addLine('<span class="dm">Tip: Click the preset tabs above or type any command and press Enter!</span>');
@@ -1977,6 +1978,16 @@ $$('a[href^="#"]').forEach(function(a){
     addLine('<span class="ts">' + getTimeStr() + '</span> <span class="dm">$</span> snagline verify-audit var/log/snagline_audit.jsonl', 'cmd-echo');
     addLine('<span class="dm">[security]</span> Audit log verified: hash chain and manifest witness valid');
     setBadge('valid', 'var(--green)', false);
+  }
+
+  function runConfig(){
+    stopCurrent();
+    currentCmd = 'config';
+    setActiveTab('');
+    addLine('<span class="ts">' + getTimeStr() + '</span> <span class="dm">$</span> snagline config show', 'cmd-echo');
+    addLine('<span class="dm">loop_window_size = 12</span>');
+    addLine('<span class="dm">halt_url = https://halt.example.com/</span>');
+    setBadge('ready', 'var(--green)', false);
   }
 
   /* ───── COMMAND: CLEAR ───── */
@@ -2019,6 +2030,8 @@ $$('a[href^="#"]').forEach(function(a){
       runValidatePolicy();
     } else if(main === 'verify-audit'){
       runVerifyAudit();
+    } else if(main === 'config'){
+      runConfig();
     } else if(main === 'audit' || main === 'status'){
       runAudit();
     } else if(main === 'clear' || main === 'cls'){

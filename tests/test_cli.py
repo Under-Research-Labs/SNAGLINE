@@ -1048,3 +1048,121 @@ def test_verify_audit_requires_path_argument(
         main(["verify-audit"])
     assert exc.value.code == 2
     assert "log_file" in capsys.readouterr().err
+
+
+def test_config_show_defaults_exits_zero(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = main(["config", "show"])
+
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    lines = dict(line.split(" = ", 1) for line in captured.out.splitlines())
+    assert lines["loop_window_size"] == "12"
+    assert lines["fail_open"] == "True"
+
+
+def test_config_show_json_is_parseable_config_only(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = main(["config", "show", "--json"])
+
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    data = json.loads(captured.out)
+    assert set(data) == {f.name for f in dataclasses.fields(Config)}
+    assert data["loop_window_size"] == 12
+    assert isinstance(data["silent_abort_output_action_types"], list)
+
+
+def test_config_show_env_overrides_file(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    cfg_file = tmp_path / "cfg.json"
+    cfg_file.write_text(json.dumps({"loop_window_size": 20}), encoding="utf-8")
+    monkeypatch.setenv("SNAGLINE_LOOP_WINDOW_SIZE", "33")
+
+    rc = main(["--config", str(cfg_file), "config", "show", "--json"])
+
+    assert rc == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["loop_window_size"] == 33
+
+
+def test_config_show_file_overrides_defaults(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    cfg_file = tmp_path / "cfg.json"
+    cfg_file.write_text(json.dumps({"loop_window_size": 20}), encoding="utf-8")
+
+    rc = main(["--config", str(cfg_file), "config", "show", "--json"])
+
+    assert rc == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["loop_window_size"] == 20
+
+
+def test_config_show_redacts_halt_url_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("SNAGLINE_POLICY", "halt_webhook")
+    monkeypatch.setenv(
+        "SNAGLINE_HALT_URL",
+        "https://alice:supersecret@halt.example.com/path?token=leak",
+    )
+
+    assert main(["config", "show"]) == 0
+    human = capsys.readouterr().out
+    assert "supersecret" not in human
+    assert "alice" not in human
+    assert "leak" not in human
+    assert "halt_url = https://halt.example.com/" in human
+
+    assert main(["config", "show", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["halt_url"] == "https://halt.example.com/"
+    assert "supersecret" not in json.dumps(data)
+
+
+def test_config_show_invalid_config_exits_two(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("SNAGLINE_LOG_FORMAT", "bogus")
+
+    rc = main(["config", "show"])
+
+    assert rc == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "log_format" in captured.err
+
+
+def test_config_show_missing_file_exits_two(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "missing.json"
+
+    rc = main(["--config", str(missing), "config", "show"])
+
+    assert rc == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err != ""
+
+
+def test_config_without_subcommand_prints_help_and_exits_two(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = main(["config"])
+
+    assert rc == 2
+    captured = capsys.readouterr()
+    assert "show" in captured.out

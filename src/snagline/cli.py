@@ -684,6 +684,20 @@ def _build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="Print machine-readable JSON output."
     )
 
+    p_config = sub.add_parser(
+        "config",
+        help="Inspect the resolved configuration (defaults < file < env).",
+    )
+    config_sub = p_config.add_subparsers(dest="config_command")
+    p_config_show = config_sub.add_parser(
+        "show",
+        help="Print the resolved configuration with credentials redacted.",
+    )
+    p_config_show.add_argument(
+        "--json", action="store_true", help="Print machine-readable JSON output."
+    )
+    parser.set_defaults(_config_parser=p_config)
+
     return parser
 
 
@@ -1955,6 +1969,40 @@ def _cmd_verify_audit(args: argparse.Namespace) -> int:
     return 0 if valid else 1
 
 
+def _config_display_value(name: str, value: object) -> object:
+    if isinstance(value, str):
+        if value and (name == "halt_url" or name.endswith("_url")):
+            return redacted_destination(value)
+        return value
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, (set, frozenset, tuple)) and all(
+        item is None or isinstance(item, (bool, int, float, str)) for item in value
+    ):
+        return sorted(value, key=lambda item: (type(item).__name__, str(item)))
+    return f"<{type(value).__name__}>"
+
+
+def _cmd_config_show(args: argparse.Namespace) -> int:
+    cfg = _resolve_config_or_usage(args, "config show")
+    if cfg is None:
+        return 2
+    resolved = {
+        field.name: _config_display_value(field.name, getattr(cfg, field.name))
+        for field in dataclasses.fields(cfg)
+    }
+    if args.json:
+        print(json.dumps(resolved, indent=2, sort_keys=False))
+    else:
+        for name, value in resolved.items():
+            if isinstance(value, list):
+                rendered = "[" + ", ".join(repr(item) for item in value) + "]"
+            else:
+                rendered = str(value)
+            print(f"{name} = {rendered}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -1967,6 +2015,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "verify-audit":
         return _cmd_verify_audit(args)
+
+    if args.command == "config":
+        if args.config_command == "show":
+            return _cmd_config_show(args)
+        args._config_parser.print_help()
+        return 2
 
     if args.command == "replay":
         counter = _CountingSink()

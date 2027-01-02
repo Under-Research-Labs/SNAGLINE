@@ -177,7 +177,15 @@ starting the listener (for example in CI or a systemd preflight), run
 for `serve`: it runs every startup check (config, environment layering,
 policy, TLS material, halt wiring, sinks, port and limits), exits 0 when the
 configuration is valid, or exits 2 with the normal error text when it is not,
-and never binds a port or prints the listening banner. Loopback-only binding
+and never binds a port or prints the listening banner.
+
+To inspect the effective configuration without starting anything, run
+`snagline config show` (optionally with `--config PATH` before the subcommand,
+and `--json` for machine-readable output). It layers built-in defaults, the
+config file, then `SNAGLINE_*` environment variables, and redacts
+credential-bearing values such as `halt_url` to `scheme://host/` (issue #1379).
+
+Loopback-only binding
 is safe on a shared host,
 but the moment telemetry crosses a network segment you do not fully trust
 (pod to pod, host to host, office to datacenter), the connection needs TLS.
