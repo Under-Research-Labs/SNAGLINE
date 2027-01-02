@@ -527,6 +527,22 @@ installed are named as skipped in the report:
 python benchmarks/soak_benchmark.py
 ```
 
+### Security Evaluation Benchmark
+
+Pre-execution security throughput and latency (offline, stdlib only):
+sequential latency percentiles (p50/p95/p99) and operations per second for
+`Policy.decide`, `SecurityScoringEngine.evaluate` and `evaluate_request`
+against a deterministic synthetic request mix and a precompiled
+representative policy:
+
+```bash
+PYTHONPATH=src python3 benchmarks/security_evaluation_benchmark.py
+```
+
+The default run is bounded (1000 operations per entrypoint). Use
+`--iterations N` or `--duration SECONDS` to tune it, or run from an installed
+package without `PYTHONPATH=src`.
+
 ## Framework Integration
 
 SNAGLINE plugs into agent frameworks without becoming one. Six adapters ship in `src/snagline/adapters/`, all optional installs so the core stays zero-dependency:
