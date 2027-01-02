@@ -74,6 +74,30 @@ Three notes that cost contributors CI rounds:
   covers the `langchain` and `ml` legs explicitly; the rest skip gracefully,
   so a green local run is not proof an adapter test passed.
 
+## Live SDK integration tests
+
+`tests/adapters/test_live_sdk_integration.py` exercises the adapters against
+real provider SDKs and frameworks. It is opt-in and makes live API calls, so
+the default suite skips every test in it. Run it explicitly with the optional
+extras installed:
+
+```bash
+pip install -e ".[all]"
+SNAGLINE_LIVE_SDK_TESTS=1 OPENAI_API_KEY=... ANTHROPIC_API_KEY=... \
+  python -m pytest tests/adapters/test_live_sdk_integration.py -q --no-cov
+```
+
+Environment variables:
+
+- `SNAGLINE_LIVE_SDK_TESTS=1` — required gate; without it every live test skips.
+- `OPENAI_API_KEY` — OpenAI, AutoGen, and CrewAI tests skip when unset.
+- `ANTHROPIC_API_KEY` — Anthropic tests skip when unset.
+- `SNAGLINE_LIVE_OPENAI_MODEL` — optional model override (default `gpt-4o-mini`).
+- `SNAGLINE_LIVE_ANTHROPIC_MODEL` — optional model override (default `claude-3-5-haiku-latest`).
+
+LangChain and LangGraph tests use the framework's local fake chat model, so
+they need the extras but no API key.
+
 ## Common Mistakes & Troubleshooting
 
 **A focused test passes, but the coverage check fails.** The 80% threshold applies
