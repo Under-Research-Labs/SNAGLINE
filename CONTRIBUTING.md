@@ -128,6 +128,8 @@ python -m pip install redis
   `changelog.d/README.md`). Do not edit `CHANGELOG.md` directly in a PR:
   parallel PRs conflict at the same `[Unreleased]` anchor, while fragment
   files never conflict.
+- Maintainers cutting a release follow the checklist in
+  [RELEASING.md](RELEASING.md).
 - Tests live in `tests/`: detector suites under `tests/detectors/`, adapter,
   config, server, and sink suites in their subdirectories, everything else at
   the top level. Name a new file after what it pins.

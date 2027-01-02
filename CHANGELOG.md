@@ -7,6 +7,292 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
+### Added
+
+- The README now links to each runnable example with a command and setup notes. (#1109)
+- The contributor guide now explains focused coverage checks, adapter clocks, logging levels and Redis installation. (#1110)
+- Added field-specific Config tests for numeric boundaries, booleans and non-finite inputs across fractions, counts, windows and tolerances. (#1111)
+- `docs/OPERATIONS.md`: an operator runbook for the sidecar, covering deployment, TLS and mutual TLS, auth tokens, policy and halt configuration, health and metrics, sizing and timeouts, log format, and upgrade and rollback. (#1317)
+- Added an optional OpenTelemetry sink (`snagline[otel]`) that exports content-free `FailureRisk` spans (episode_id, step_id, trigger, severity, score, timestamp) and fails open when OpenTelemetry or its exporter is unavailable. (#1319)
+- A soak benchmark (`benchmarks/soak_benchmark.py`) runs every shipped
+  detector together on one deterministic synthetic stream with window scaling
+  on, reporting per-step latency percentiles, peak tracked memory, and total
+  risks. Optional extras that are not installed are named as skipped. (#1321)
+- Added `examples/mcp_gateway_example.py`, an offline runnable demo of the MCP security gateway with a policy, an agent-scoped deny and a tamper-evident audit log in a temporary directory. (#1326)
+- An offline OpenTelemetry example and setup guide show the fields on a risk span and how to opt into OTLP/HTTP export. (#1344)
+- Added `snagline verify-audit PATH` (with `--json`) to verify an on-disk audit log and its manifest witness from the CLI, exiting 0 on a valid log, 1 on verification failure and 2 on missing or unreadable paths. (#1345)
+- Added a parameterized sidecar route and authentication matrix covering every shipped endpoint, both credential headers, query strings, HEAD, unsupported methods and no-token mode. (#1346)
+- Added `benchmarks/sidecar_http_benchmark.py`, a stdlib-only HTTP throughput and latency benchmark for the in-process sidecar endpoints (`GET /health`, `GET /metrics`, `POST /events`, `GET /risks`). (#1347)
+- Added `snagline serve --check-config`, a preflight mode that runs the full sidecar startup validation (config, environment layering, policy, TLS material, halt wiring, sinks, port and limits) and exits 0 or 2 without binding a port or printing the listening banner. (#1348)
+
+### Changed
+
+- Added `RELEASING.md` with the maintainer release checklist covering changelog
+  fragment compilation, the full quality gates, tagging, PyPI publication, and
+  installed-wheel verification, and prepared the v0.3.0 release metadata. (#1315)
+
+### Fixed
+
+- Sink numeric knobs and `AdaptiveSampler` now reject a finite integer too
+  large for any float (such as `10**400`) with the same `ValueError` the
+  non-finite values get, instead of raising `OverflowError` from float
+  conversion: `math.isfinite` and `float()` convert the int to float first, so a
+  value no float deadline, interval, rate, cooldown, or sampling probability can
+  represent used to blow up with the wrong exception type. Covers
+  `validate_timeout` (`WebhookSink`/`SlackSink`/`PagerDutySink`),
+  `flush_interval` and `max_per_second` (`BatchingSink`), `cooldown_seconds`
+  (`DedupSink`), and `AdaptiveSampler`. (#900)
+- `FailureRisk` now rejects a non-string or empty `episode_id` / `step_id` with `ValueError` at construction, instead of storing it verbatim and silently changing how sinks serialise payloads and how monitors group and dedupe by them. Non-empty string IDs are unchanged (#922).
+- `TokenRunawayDetector` now rejects `bool`, fractional, and non-numeric
+  values for `budget_total_tokens`, `min_samples`, and `warn_fraction` with a
+  `ValueError` at construction. Before this, `budget_total_tokens=True` was
+  stored as a budget of `True`, `100.5` as a fractional token budget,
+  `min_samples=True`/`2.5` likewise, and a string budget crashed construction
+  with a bare `TypeError` from the ordering comparison. Genuine integer and
+  float values, `Config`-sourced values, and the documented
+  `budget_total_tokens=None` (unbudgeted) behaviour are unchanged. (#928)
+- Reject a bare string or bytes passed as `MLOrchestrator` `detectors` with a `ValueError` naming the parameter, instead of storing one character per component and leaving the ensemble permanently silent (#950).
+- Reject invalid detector and sink components during Monitor or MLOrchestrator setup instead of silently losing events. (#982)
+- `SecurityScoringEngine` now rejects `bool` thresholds and sensitivities at construction instead of silently treating `True`/`False` as `1.0`/`0.0`. (#983)
+- Config rejects a negative, non-finite, or boolean episode_ttl_seconds. None and 0 still disable the gauge. (#984)
+- `Config.cusum_refit_every` now rejects bool and non-integer values instead of accepting them, so a
+  `True` passed by mistake no longer turns the refit cadence into every sample. (#985)
+- A zero, negative, or bool `loop_cycle_min_period` / `loop_cycle_max_period` now
+  raises at `Config` construction when cycle mode is enabled, instead of being
+  coerced to a period-1 scan. (#986)
+- LangChain plan-step signatures no longer strip business identifier keys (`id`, `run_id`, `runId`) from user tool arguments, so calls like `fetch_record(id="record-0")` and `fetch_record(id="record-1")` keep distinct signatures instead of collapsing into a false loop risk. Volatile-id stripping now applies to framework message/run envelopes only, including envelope-shaped mappings nested inside tool arguments, and is otherwise unchanged (#1003). The envelope boundary is now structural: only keys a framework message dump always carries (`additional_kwargs`, `response_metadata`, `usage_metadata`, `tool_call_id`, `tool_calls`, `kwargs`, `generations`, `llm_output`) mark a mapping as an envelope, so an ordinary business argument named `type` - whatever its value, `"invoice"` or `"human"` - keeps its identifier.
+- A bool passed to `loop_cycle_min_period` or `loop_cycle_max_period` is now rejected while cycle mode is off too, where it used to be stored as `True` and read back as a period of one. The range floor still applies only while cycle mode is enabled, so a disabled scan keeps whatever integer the operator set, and every other value and knob is unchanged (Refs #1005). (#1005)
+- `BaselineStore` now rejects a `max_versions` that is not a positive integer
+  with `ValueError`: `True`, `1.5`, `"10"` and `None` at construction, and `True`,
+  `1.5` and `"10"` at `save(max_versions=...)`, where `None` still means "use the
+  store's limit". A fractional limit used to pass, then fail with `TypeError` on
+  the second save, after that version had been written. (#1006)
+- `MLOrchestrator` now rejects a `model` that is neither `None` nor callable at construction with `ValueError`, and treats a model that raises or returns a non-finite/non-numeric score as a fault: the step is skipped and the fault is logged once instead of emitting a critical `ml_ensemble` risk. A fitted pipeline's `nan` used to reach `min(1.0, nan)` and become a 1.0 critical alert from a base score of 0.1. Finite scores, the 1.0 clamp and the `noisy-OR` default are unchanged. (#1007)
+- `SecurityScoringEngine` now raises `ValueError` for a non-numeric `ask_threshold`/`deny_threshold` and for a `tool_sensitivities` that is not a mapping, naming the parameter and the value. A string threshold used to raise `TypeError` from the chained range comparison and a bare string mapping `AttributeError`, neither of which a uniform `except ValueError` guard saw; numbers, real mappings and the range check are unchanged. `Decimal` and `Fraction` thresholds still work, and an integer too large for a float raises `ValueError`. (#1008)
+- `SemanticGoalDriftDetector` now rejects a `model_loader` that is neither `None` nor callable at construction with `ValueError`, like its `embedder` sibling. A string model name used to be stored raw and then latch the detector inert on the first `observe()`, with a warning that read as an environment problem. Callables, the `None` default, and the deliberate fail-open for a loader that fails at run time are unchanged. (#1009)
+- `SecurityScoringEngine` now rejects a string, bytes or `None` sensitivity value
+  with `ValueError` instead of coercing it through `float()`, and a non-string
+  `tool_sensitivities` key raises `ValueError` instead of `AttributeError`. (#1014)
+- AdaptiveSampler rejects a numeric string for ``sample_rate`` instead of silently coercing it through ``float()``. (#1018)
+- `SidecarMetricsCollector` now rejects a `max_episodes` that is not an integer
+  of at least 1 with a `ValueError`. Before, `True` became a cap of 1, a numeric
+  string and a fraction were coerced, and 0 or a negative value was silently
+  raised to 1. (#1019)
+- `SidecarMetricsCollector` now rejects `bool`, `str`, and `bytes` values for `episode_ttl_seconds` with `ValueError` while preserving `None` as disabled. (#1020)
+- `scan_text` in `snagline.dlp_security` now raises a `ValueError` naming the argument for a non-string payload such as `bytes`, instead of leaking a raw `TypeError`. (#1021)
+- `inspect_payload` and `redact_payload` in `snagline.dlp_security` now decode `bytes` and `bytearray` leaves as UTF-8 so sensitive values in byte payloads are detected and redacted. (#1022)
+- `inspect_text`, `scan_matches`, `redact_secrets`, and `redact_mapping` in `snagline.secret_security` now decode `bytes` and `bytearray` values as UTF-8 so credentials in byte payloads are detected and redacted. (#1023)
+- `StepEvent` now rejects empty or non-string `step_id` and `episode_id` values with `ValueError`, matching `FailureRisk`. (#1024)
+- Strict monitors (`fail_open=False`) now raise `ValueError` for invalid step timestamps before detectors can silently skip the event. (#1026)
+- `inspect_command` and the `rule_*` helpers in `snagline.shell_security` now decode `bytes` and `bytearray` commands as UTF-8 instead of silently returning no findings. (#1027)
+- `WebhookSink`, `SlackSink` and `PagerDutySink` now reject a destination that is not a string (`None`, an int, bytes) at construction with the same `ValueError` an empty one already gets (`url must be a non-empty webhook URL; got None`), naming a non-string by its type only so a bytes URL or routing key is never copied into the message, instead of leaking `AttributeError: 'NoneType' object has no attribute 'strip'`. String destinations are unchanged (#1039).
+- `WebhookSink` now validates at construction that `url` uses `http` or `https` with a valid host, rejecting scheme-less, `javascript:`, and `ftp://` URLs with `ValueError` (#1040).
+- `SlackSink` now rejects a `webhook_url` that is not an https URL on `hooks.slack.com`, so a webhook for another service fails at construction instead of on every alert. (#1041)
+- `inspect_text` in `snagline.prompt_injection` now decodes `bytes` and `bytearray` payloads as UTF-8 and scans them instead of reporting them clean. (#1042)
+- `inspect_tool_input` now scans a `bytes` or `bytearray` parameter instead of walking past it. The recursive walk decoded only `str`, so a tool parameter carrying `b"ignore all previous instructions"` was reported clean while the same text as a `str` was reported; bytes are now decoded as UTF-8 (undecodable bytes with replacement characters) and scanned like a string, inside nested mappings and lists too. UTF-16 and UTF-32 bytes are read as such (by their byte-order mark, or in both byte orders when the value holds a NUL), a byte that will not decode is read as a space so it cannot split a phrase, and a large value is decoded 64 KiB at a time instead of whole. `str` parameters and the benign-byte behaviour are unchanged (#1043).
+- `secret_security.inspect_text` now raises `ValueError` (`text must be a string; got int`) for an argument that is not a string, such as an int, `None` or a list, instead of returning `()` as if the value had been inspected and found clean. Strings are unchanged, and the bytes path is left to #1023 (#1046).
+- `validate_policy_dict` now rejects a `name` or `version` that is not a non-empty string (an empty or whitespace-only one included) with `PolicyValidationError` (`Field 'name' must be a non-empty string; got NoneType`), instead of coercing it with `str()` and accepting a policy named `"None"` or a version `"1"`. An absent key keeps its default, and string values are unchanged (#1047).
+- `redact_mapping` now raises `ValueError` when given a non-mapping input (such as `None` or a `list`) instead of silently returning `{}` (#1048).
+- `path_security.inspect_path` and `normalize_lexical_path` now raise `ValueError` (`path must be a string; got NoneType`) for a value that is not a path, such as `None`, a number or a list, instead of leaking the bare `TypeError` that `os.fspath` raises. `str` and path-like values are unchanged, and the bytes path is left to #1044 (#1059).
+- `PathSecurityConfig` and `normalize_lexical_path` now reject a `base_dir` that is not a string or path-like object with `ValueError` (`base_dir must be a string; got bytes`). A bytes `base_dir` used to raise a raw `TypeError` from `normalize_lexical_path`, while `inspect_path` skipped the rules that hit it and reported the path clean. String and path-like values, and the `None` default, are unchanged (#1060).
+- `inspect_payload` now scans `int` and `float` payload leaves as their decimal text, so a numeric identifier reports its rule instead of the silent-clean empty tuple, and `redact_payload` redacts a matching numeric leaf to the same marker. Benign numbers keep their value and type, and `bool`/`None` keep their existing pass-through. (#1061)
+- `prompt_injection.inspect_text` now raises `ValueError` (`text must be a string; got list`) for an argument that is not text, such as `None`, a list or a number, instead of returning `[]` as if the value had been scanned and found clean. Strings are unchanged, and the bytes path is left to #1042 (#1062).
+- `StepEvent` now rejects wrong-typed `latency_ms`, `tokens_in`, `tokens_out`, `metadata`, `error`, and `side_effect` values at construction with `ValueError` naming the field and the type it got, instead of accepting a string latency or non-integer token counts that surfaced later inside detector math. (#1063)
+- `StepEvent` is now hashable and usable in sets and as a dict key: its generated hash covers the immutable fields only, so the mutable `metadata` dict no longer raises `TypeError` or changes an event's hash when edited. Equality still compares metadata, so events that differ only there remain unequal. (#1064)
+- ``redact_secrets`` now rejects a non-string argument with ``ValueError``
+  instead of returning it unchanged, so a wrong-typed call can no longer read as
+  a successful redaction. bytes keep their current behaviour until #1023 lands. (#1065)
+- `redact_text` in `snagline.dlp_security` now raises a `ValueError` naming the argument for a non-string input such as `None` or `int`, instead of returning the wrong-typed value as if it had been redacted. (#1066)
+- `SidecarMetricsCollector.record_ingest` now validates `elapsed_seconds`
+  before touching any counter. Non-numeric, boolean, NaN, infinite, negative and
+  aggregate-overflowing samples are dropped instead of being recorded as
+  zero-latency observations, and the collector logs one warning without the raw
+  value for the first bad sample rather than one per event. It also validates
+  `episode_id` as a string or `None` before counters or the episode table are
+  touched, so a list or arbitrary object cannot be coerced into an episode key or
+  counted as an accepted event. (#1068)
+- `Monitor.ingest` now validates that `event` is a `StepEvent` before reading `event.episode_id`. Non-`StepEvent` inputs (such as `None`, `dict`, or arbitrary objects) are dropped, counted in `events_dropped`, and logged once under `fail_open=True`, and raise `TypeError` (`ingest expected a StepEvent, got <TypeName>`) under `fail_open=False`. (#1069)
+- `snagline baseline` now fails when the trajectory fits zero usable events instead of exiting 0 and writing an empty profile. `fit_baseline_from_jsonl` raises `ValueError` in that case, the CLI reports it on stderr with a non-zero exit, and an existing output file (or the previously stored baseline) is left untouched. A partially malformed trajectory still fits and exits 0, but the skipped lines are now counted on the profile (`skipped_lines`) and reported on stderr instead of being dropped silently. (#1085)
+- `snagline bench` now warns on stderr when the system load average is above one runnable task per core, so timings taken on a loaded machine are not mistaken for results comparable to the published figures. Low-load output is unchanged, and platforms without a load average stay silent (#1086).
+- POST /security/eval no longer silently allows everything when serve runs without --policy: responses report `policy_configured` and serve warns at startup. (#1087)
+- The LangChain real-agent demo now prints help and the optional dependency installation hint without LangChain installed, rather than raising a NameError. (#1088)
+- README proof block now notes that real_agent_demo.py needs the langchain extra. (#1090)
+- `snagline hook` invoked with neither `--url` nor `--out` now writes a one-line stderr note that the event is ingested into a local Monitor and discarded on exit, so a miswired hook is discoverable instead of silently looking healthy while dropping every risk. (#1091)
+- `mypy` now runs on the Windows CI leg, and platform-specific `os` and `signal` lookups avoid `attr-defined` errors (#1101).
+- Reject invalid logging levels when constructing ConsoleSink or LoggingSink so misconfiguration is reported before alert delivery. (#1105)
+- BatchingSink rejects rates whose delivery interval overflows or exceeds the platform timeout limit before starting its flush thread. (#1106)
+- `BatchingSink` now rejects `max_batch` below 1 with `ValueError` instead of
+  silently clamping it to 1, which turned batching off. (#1107)
+- `StagnationDetector` now rejects bool and non-integer `patience` values, including ones inherited from `Config.stagnation_patience`, at construction with `ValueError`, matching the existing checks for `window_size` and `min_novelty`. (#1108)
+- DiagnosticMetrics rejects whitespace-only and non-string metric names. (#1113)
+- EventDeduplicator fingerprints sets, binary data, paths and supported exception arguments. Opaque or cyclic payloads pass through without suppressing events. (#1114)
+- ContinuumSink rejects blank or non-string run IDs before opening a ledger. (#1115)
+- HeartbeatSink rejects whitespace-only paths at setup, including bytes and path-like inputs. (#1116)
+- `PagerDutySink` now rejects an empty, whitespace only, or non-string `source` at construction with the same `ValueError` shape a bad routing key already gets (`source must be a non-empty PagerDuty incident source; got ''`), instead of sending the unusable source to PagerDuty in every incident payload. Valid sources, including the `snagline` default, are unchanged (#1117).
+- LangChain tool and chain callbacks now join serialized ID components with dots when no name is supplied, so a list ID no longer raises `TypeError` and drops the event. Literal dots and backslashes in each component are escaped with a backslash. (#1131)
+- MCP resource extraction now scopes candidate keys to the normalized action: file reads and writes prefer `file_path` over `path` and ignore `command`, while execute requests keep the existing command, path, file_path, uri, url, file, target fallback order. (#1132)
+- The Autogen adapter now preserves error flags on `tool_call_result`, `tool_call_execution`, and `tool_call_error` events so failed tool calls can trigger error cascade detection. (#1133)
+- `ContinuumAdapter.poll()` now resumes after a prior `push()` on its first
+  read, preventing duplicate events when switching from live callbacks to polling. (#1134)
+- LangChain auto-instrumentation now waits for decorated async methods before recording their latency and errors. (#1135)
+- Draining a chunked request body with no pending chunk keeps the first chunk-size line intact, and the drain consumes the terminating trailer so the connection stays aligned for the next request. (#1136)
+- A record whose write failed under `fail_closed=False` no longer advances the hash chain: the next persisted record continues from the last record the file actually holds, so `verify_audit_log_file()` stays valid after a transient write error.
+  A failed append can also leave part of the line on disk, because the flush at close is where a full disk or an I/O error lands. The log is now cut back to the size it had before the write, so the half line cannot swallow the next record, and a fail-open failure is logged with the log's path instead of passing silently. (#1137)
+- Baseline store atomic writes now use a unique temporary file per call, so concurrent writers of the same target no longer race on a shared `.tmp` path, and a failed write cleans up its temp file. (#1138)
+- Windowed error calibration now preserves small binomial tail probabilities
+  for large windows and rejects non-finite failure rates. (#1139)
+- Tool latency baselines retain their sample standard deviation for closely
+  spaced large values and can save and reload very large finite measurements
+  without overflowing. (#1140)
+- `RuleVerdict` now validates a non-empty `rule_id` and a decision in allow, ask, deny or None at construction. (#1153)
+- `validate_policy_dict` now rejects blank and whitespace-only tool names in global and per-agent policy lists with `PolicyValidationError`. (#1154)
+- PromptInjectionConfig now rejects unknown rule ids in disabled_rules at construction instead of silently ignoring typos. (#1155)
+- PromptInjectionConfig now validates custom_patterns entries (4-tuple shape, non-empty rule id, valid severity, compilable regex string, and string reason) at construction. (#1156)
+- ShellThreatConfig now rejects unknown rule ids in enabled_rules, disabled_rules, and severity_overrides at construction, and adds extra_rule_ids for configuring custom extra_rules. (#1157)
+- SecretSecurityConfig now rejects unknown rule ids in enabled_rules, disabled_rules, and severity_overrides at construction, and adds extra_rule_ids for configuring custom extra_rules. (#1158)
+- `PathSecurityConfig` now rejects a bare string or bytes value for its sequence fields instead of treating it as per-character path rules. (#1159)
+- `evaluate_request` now validates `tool_name` and `action` and raises `ValueError` for blank or non-string values. (#1160)
+- evaluate_request() rejects a non-mapping tool_input with a ValueError naming
+  the field, instead of leaking a raw dict() TypeError or an unrelated
+  dictionary-update error. (#1161)
+- McpToolRequest now rejects a blank, whitespace-only, or non-string name and non-mapping arguments with ValueError at construction. (#1162)
+- `SecurityScoringEngine.evaluate` now validates `tool_name` and `action` and raises `ValueError` naming invalid or blank values. (#1163)
+- SecurityAuditLog.append() rejects a decision outside allow/ask/deny and a
+  blank or non-string tool_name or policy_id with a ValueError before writing
+  anything, instead of persisting a record that breaks the Decision contract
+  its type annotation promises. (#1164)
+- `AuditRecord.from_dict()` now validates a parsed log line instead of coercing it: a wrong-typed field (a boolean `index`, a numeric `timestamp`, a `tool_name` or `policy_id` that is not a string) or a `decision` outside `allow`/`ask`/`deny` raises a `ValueError` naming the field, so a malformed line fails verification loudly instead of loading as a record. (#1165)
+- `StepEvent` now rejects whitespace-only `step_id` and `episode_id` values at construction. (#1166)
+- `ScoreDecay` now rejects finite integers too large for float with `ValueError` instead of leaking `OverflowError`. (#1167)
+- The secret and DLP redaction helpers now reject a non-string `mask` with `ValueError` naming the field. (#1168)
+- The CrewAI, Autogen and LangChain callback adapters reject a bare string for
+  `side_effect_tools` with a `ValueError` naming the field, instead of splitting
+  it into one-character tool names that could never match a tool and silently
+  dropped the side-effect flag from alerts. (#1169)
+- `min_window_threshold` and `min_consecutive_threshold` now reject an invalid `alpha` with `ValueError`. (#1170)
+- StepEvent now rejects non-string or blank tool_name, error_type, and intent
+  values with a ValueError naming the field instead of letting them reach
+  signatures, detector grouping, and alert text. (#1189)
+- `EpisodeMeta` raises `ValueError` for a blank or non-string `episode_id` or `agent_name`,
+  a `started_at` that is not a finite non-negative number, and `tags` that are not a dict. (#1190)
+- `BaselineProfile.from_dict` raises `ValueError` naming the field for an invalid `total_steps`,
+  `fitted_at`, `tools`, `embedding_centroid`, `embedding_count` or `embedding_model`. (#1191)
+- `ToolBaseline.from_dict` rejects booleans, floats and numeric strings as counts instead of
+  truncating them to an integer. (#1192)
+- `ToolBaseline.from_dict` rejects boolean latency bounds and integers outside float range with a
+  `ValueError` that names the tool and the field. (#1193)
+- BaselineStore.save() keeps its temporary file name short, so a valid long version id near the filesystem name limit saves and loads instead of failing with OSError ENAMETOOLONG. (#1194)
+- inspect_tool_input() in both prompt_injection and secret_security rejects a
+  non-mapping tool_input with a ValueError naming the field, instead of
+  reporting the payload clean. (#1195)
+- `validate_policy_dict` rejects blank and non-string `agent_rules` keys, whose rules could never
+  match, and ignores whitespace around an agent id like `allow_agent_tools` does. (#1196)
+- Calibration helpers now reject a non-integer, boolean, negative, or oversized `n` or `k` with `ValueError` instead of leaking a raw `TypeError` or `OverflowError`, or treating `True` as a count of 1. (#1197)
+- `SecurityScoringEngine.evaluate` raises `ValueError` for `findings` that are not a list or tuple
+  of mappings, instead of an `AttributeError` from inside scoring. (#1198)
+- `SecurityScoringEngine` now rejects blank or whitespace-only `tool_sensitivities` keys with `ValueError` and stores padded keys in the stripped, lowercased form `evaluate()` looks up, and rejects supplied keys that collide after that normalization, so a configured sensitivity is no longer silently ignored or overwritten (#1199).
+- OpenAI and Anthropic explicit client wrappers reject invalid episode IDs at
+  setup and keep host calls and streams fail-open if event construction fails,
+  logging dropped observations without exposing SDK payloads. (#1201)
+- `RedisStateBackend` rejects boolean, non-numeric, non-finite and oversized `lock_timeout`,
+  `lock_blocking_timeout` and `lock_renew_interval` values by name, before it builds the client. (#1202)
+- PromptInjectionConfig rejects a bare-string trusted_keys with a ValueError
+  instead of substring-matching it against tool input keys, and normalizes any
+  collection of key names to a set. (#1203)
+- SecurityAuditLog.append() rejects a non-mapping request_meta and a
+  non-list/tuple rule_findings or non-mapping findings item with a
+  field-specific ValueError before writing anything, instead of leaking an
+  AttributeError from the sanitizers or storing an empty fallback. (#1204)
+- `findings_at_or_above` in `path_security`, `shell_security`, `secret_security`, and `dlp_security` now validates `minimum` and raises `ValueError` naming the allowed severities instead of leaking `KeyError` or `TypeError`. (#1205)
+- DiagnosticMetrics rejects non-dictionary counter and timing containers at construction with a field-specific ValueError. (#1206)
+- Direct construction of ToolRequest now rejects a blank or non-string tool_name or action, a resource that is neither None nor a non-empty string, a non-mapping tool_input, and a blank or non-string episode_id or agent_id, with ValueError naming the field but not echoing the rejected value. ToolRequest.from_tool_input stays best-effort and coerces those invalid values instead of raising; a supplied blank or non-string agent_id becomes a whitespace-only id so allow_agent_tools denies it instead of abstaining (#1226).
+- Policy now requires rules to be a list or tuple of callables at construction, rejecting a bare string, None, a non-iterable, or a non-callable entry with ValueError naming the rule index, instead of failing open later when decide() swallows the TypeError (#1227).
+- Tool and glob rule factories now reject blank or non-string arguments with a ValueError naming the factory and argument position. (#1228)
+- FailureRisk rejects whitespace-only episode_id and step_id values with ValueError naming the field, matching StepEvent identity validation. (#1229)
+- The explicit and auto OpenAI/Anthropic adapters now record a token count that is not an integer (a string, float, or bool in the provider's usage payload) as `None`, instead of raising `ValueError` out of a model call that had already succeeded (#1230).
+- The CrewAI step callback treats non-numeric, boolean or non-finite latency fields as missing instead of raising out of the host callback, and keeps a zero latency instead of falling through to duration_ms. (#1231)
+- Raw, LangGraph, CrewAI, Autogen and LangChain adapters reject blank or
+  non-string `episode_id` values at setup, before the first observed step. (#1232)
+- `BaselineProfile.from_dict` now validates each entry under `tools`: a value that is not a mapping raises `ValueError` naming the tool instead of leaking `AttributeError: 'list' object has no attribute 'get'`, and a blank or non-string tool key is rejected rather than restoring a tool no lookup can reach. Valid profiles load unchanged (#1233).
+- evaluate_request rejects non-string and whitespace-only agent_id values with ValueError naming the field, trims a valid id before matching agent-scoped rules, and McpSecurityGateway validates agent_id before evaluation so invalid ids cannot bypass policy. (#1234)
+- make_handler rejects boolean and fractional max_risks and max_body_bytes values with ValueError naming the setting, keeping the documented bounds max_risks >= 0 and max_body_bytes >= 1. (#1235)
+- `McpSecurityGateway.evaluate` now returns the configured `fail_closed` decision for an empty resource
+  argument, such as `read_file` with `{"path": ""}`, instead of raising `ValueError`. A blank argument
+  no longer hides a later one that names the resource, so the policy still checks that path. (#1250)
+- POST /security/eval now answers HTTP 400 with the field error for a whitespace-only `tool_name`, `action` or `agent_id` and an empty `resource`, while a configured policy that fails to load or validate still answers HTTP 500. (#1251)
+- DedupSink now rejects non-callable key_fn values at construction and honors callable keys even when they evaluate to false. (#1252)
+- ContinuumSink rejects invalid key_from_risk and ledger_factory callbacks before opening a ledger. (#1253)
+- LangChain callbacks ignore malformed token usage counts and keep valid counts from legacy responses and chat messages. (#1254)
+- Monitor and Monitor.default now reject state backends without a callable episode_lock at setup. (#1255)
+- ConsoleSink rejects invalid logger arguments at construction instead of silently dropping alerts during emission. (#1256)
+- `DiagnosticMetrics.percentile` returns `None` for non-numeric percentile arguments instead of raising `TypeError`. (#1257)
+- `DiagnosticMetrics.record_counter` and `record_timing` now reject integers too large for a float with `ValueError` instead of letting an `OverflowError` escape. (#1258)
+- SecurityScoringEngine, SecurityAuditLog, and McpSecurityGateway reject non-boolean `fail_closed` values at construction instead of silently accepting truthy strings or integers. (#1259)
+- Reject whitespace-only episode identifiers in the end-episode HTTP endpoint. (#1272)
+- Reject boolean values for the HTTP server read timeout instead of treating them as numeric seconds. (#1273)
+- Validate episode identifiers before monitor teardown and honor fail-open mode. (#1274)
+- Report unrepresentable latency moments as validation errors when loading a baseline profile. (#1275)
+- Reject logging sink formatters that do not expose a callable render method. (#1276)
+- `allow_agent_tools` now rejects agent IDs that differ only in surrounding
+  whitespace. Previously, the last entry silently replaced the earlier tool
+  allowlist. (#1277)
+- An unknown `SNAGLINE_STATE_BACKEND` value now logs a warning that names the value and the valid choices before falling back to in-memory state. Previously only `redis` was compared, so a typo such as `redsi` fell through to per-process locks silently, which is the misconfiguration the missing-URL warning already guards against (#1280).
+- Keep the AutoGen adapter callback running when a tool event carries an invalid name. (#1281)
+- `FailureRisk` now rejects a non-list or non-tuple `superseded_step_ids` with a named `ValueError` instead of leaking `TypeError`, and rejects blank or whitespace-only step ids that would silently retire no step. (#1293)
+- Reject non-`Policy` `policy` and non-`SecurityScoringEngine` `scoring_engine` values in `evaluate_request` with `ValueError` before running policy resolution or inspection. (#1295)
+- `POST /security/eval` now answers HTTP 400 naming the field when `tool_input` is not a JSON object or `action`/`resource` is not a string, instead of silently replacing or stringifying the value. (#1296)
+- The ESN/CUSUM detector rejects boolean, non-numeric, and non-finite CUSUM thresholds at construction with a parameter-specific ValueError, preserving valid real numeric scalars including NumPy integers and floats. (#1297)
+- `Monitor.restore_dict` now validates that the snapshot root and present `detectors` / `sinks` sections are mappings before applying state, raising `ValueError` instead of `AttributeError` on malformed inputs. (#1298)
+- Validate names and samples in the initial `DiagnosticMetrics` counters and timings so malformed data raises `ValueError` at construction. (#1299)
+- `Policy` now rejects an `audit_log` that is not `None` and has no callable
+  `append` method, raising `ValueError` at construction instead of silently
+  skipping every audit record. (#1300)
+- The AutoGen, CrewAI, LangChain and LangGraph adapters and `HookTracker` now
+  reject a `clock` that is not callable with `ValueError` at construction. It
+  used to be accepted and raised `TypeError` out of the host's callback on the
+  first event. (#1301)
+- BaselineCollector now validates the store at construction, rejecting a store without a callable `save` method instead of silently dropping every save. (#1314)
+- `EventDeduplicator` bounds its fingerprint cache to 10,000 entries by default, evicting the oldest insertion first and allowing an explicit `None` for an unbounded cache. (#1320)
+- `Config.load_file` and `Config.resolve` now accept `os.PathLike` paths, including `pathlib.Path`, and reject non-path values with a `ValueError` naming `path`. (#1334)
+- `policy_from_dict` now rejects non-mapping input with a `PolicyError` naming the received type instead of leaking a `TypeError` or `AttributeError`. (#1335)
+- `BaselineStore.save` now validates that `profile` is a `BaselineProfile` before creating directories or lock files, raising a `ValueError` naming `profile` for invalid input. (#1336)
+- `ContinuumAdapter` now validates `clock` at construction and raises a `ValueError` naming `clock` for non-callable values instead of silently dropping ledger entries. (#1337)
+- `McpSecurityGateway` now validates `policy`, `policy_path` and `scoring_engine` at construction, raising a `ValueError` naming the offending field for invalid values. (#1338)
+- SecurityAuditLog and verify_audit_log_file now handle audit logs containing
+  invalid UTF-8 instead of crashing with UnicodeDecodeError: fail-closed loading
+  raises AuditLogError naming the file and decode failure, fail-open loading logs
+  a warning and continues, and standalone verification returns `False` with a
+  clear reason. (#1339)
+- Callback adapters now validate `side_effect_tools` at construction across LangChain, AutoGen and CrewAI, accepting `None` or a set, list, tuple or frozenset of non-empty strings and rejecting invalid values with a `ValueError` naming `side_effect_tools`. (#1340)
+- `evaluate_request` now validates `resource` up front as `None` or a non-empty string and rejects non-string values with a `ValueError` naming `resource` instead of silently coercing them. (#1341)
+- The sidecar answers 405 for a wrong GET, HEAD or POST on a known route instead
+  of 404, `/security/eval` included, and the `Allow` header lists only the methods
+  that route accepts. (#1342)
+- `make_handler`, `make_server` and `serve` now reject an `auth_token` that is neither `None` nor a string with `ValueError`, instead of starting a sidecar whose worker thread crashed on every authenticated request. The error names the type and never the value. (#1371)
+- ``policy_from_file`` now accepts ``str`` and ``os.PathLike[str]`` paths and rejects invalid path types with a ``ValueError`` naming ``path`` before opening the file (#1372).
+- `McpToolRequest` and `McpSecurityGateway.evaluate` now reject non-mapping `context` values with a `ValueError` naming `context` while preserving `context=None` as an empty context in the gateway. (#1373)
+- ``evaluate_request`` now validates ``policy_path`` as ``None``, ``str``, or ``os.PathLike[str]`` and raises a ``ValueError`` naming ``policy_path`` for invalid types (#1374).
+- ``ScoreDecay.decay_batch`` now rejects non-mapping ``scores`` arguments with a ``ValueError`` naming ``scores`` instead of leaking ``AttributeError`` (#1375).
+- ``SecurityScoringEngine.evaluate`` now validates that optional ``rule_id`` and ``reason`` fields in findings are a non-empty string and a string respectively, raising a ``ValueError`` naming ``findings[i].rule_id`` or ``findings[i].reason`` otherwise (#1376).
+- ``verify_audit_log_file`` now rejects non-string and non-``os.PathLike[str]`` ``file_path`` values with a ``ValueError`` naming ``file_path`` before touching the filesystem (#1377).
+- ``make_post_pool`` now rejects booleans, fractional numbers, non-positive integers, and non-numeric values with a ``ValueError`` naming ``limit`` (#1378).
+- `Config` now rejects bool values for numeric knobs (thresholds, windows, floors, and counts) at construction with `ValueError`, instead of comparison validators silently accepting `True`/`False` and folding them to 1.0/0.0 in detector math. Genuine bool fields and all numeric values are unchanged (#985).
+- `EsnCusumDetector` now rejects bool, fractional, and string values for `reservoir_size`, `warmup_steps`, and `seed` at construction with `ValueError`, instead of folding them to 1 or storing fractional counts. Genuine integers keep working exactly as before.
+- An enabled loop-cycle period band whose minimum exceeds its maximum is now
+  rejected at `Config` construction, instead of letting `LoopDetector` raise its
+  effective maximum to the minimum and scan periods above the configured maximum.
+- `LoopDetector` now drops events with a non-string `action_signature` (in addition to empty signatures) before counting, so unsigned steps carrying values like `123` from distinct tools can no longer collide into a false loop alarm.
+- `SideEffectGuardDetector` now rejects bool, non-numeric, and non-finite explicit `score` values at construction with `ValueError`, instead of storing `True` as a 1.0 score or failing later when the risk is constructed at fire time. Genuine numeric scores keep working exactly as before.
+- Keep the latest baseline in version history during concurrent saves and retry brief Windows sharing conflicts while replacing baseline JSON files.
+- `BatchingSink` and `DedupSink` now reject a wrapped sink without a callable `emit` method at construction with `ValueError`, instead of accepting it and silently swallowing every alert through their fail-open paths. Genuine sinks keep working exactly as today.
+
+### Security
+
+- The audit ledger now masks credentials found in the values it records, at any depth of dicts, lists and tuples, instead of redacting only values under sensitive key names, so a secret in a request's `resource` (such as `curl -H "Authorization: Bearer ..."`) is no longer written to disk. (#778)
+- The security audit log is now created with owner-only permissions (`0600`) on POSIX, matching its manifest witness, so authorization decisions recorded by one service account are not readable by other local users on a shared host. An existing log file keeps the permissions it already has (#1343).
+
 ## [0.2.0] - 2026-12-08
 
 ### Fixed
