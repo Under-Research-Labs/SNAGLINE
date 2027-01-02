@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from typing import cast
 
@@ -108,6 +109,109 @@ def test_replay_clears_episode_state_across_calls() -> None:
 
     os.unlink(file_a)
     os.unlink(file_b)
+
+
+def test_replay_json_valid_fixture_is_parseable_and_structural(capsys) -> None:
+    from snagline.cli import main
+
+    rc = main(["replay", os.path.join(FIX, "injected_loop.jsonl"), "--json"])
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    data = json.loads(captured.out)
+    assert set(data) == {"steps", "risk_count", "risks"}
+    assert data["steps"] == 24
+    assert data["risk_count"] == len(data["risks"]) >= 1
+    for risk in data["risks"]:
+        assert set(risk) == {
+            "trigger",
+            "severity",
+            "score",
+            "episode_id",
+            "step_id",
+            "timestamp",
+        }
+        assert risk["trigger"] == "loop"
+        assert "detail" not in risk
+        assert "metadata" not in risk
+    assert captured.out.count("\n") == 1
+
+
+def test_replay_json_empty_trajectory(capsys, tmp_path) -> None:
+    from snagline.cli import main
+
+    traj = tmp_path / "empty.jsonl"
+    traj.write_text("", encoding="utf-8")
+    assert main(["replay", str(traj), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data == {"steps": 0, "risk_count": 0, "risks": []}
+
+
+def test_replay_json_malformed_input_exits_2(capsys, tmp_path) -> None:
+    from snagline.cli import main
+
+    missing = tmp_path / "missing.jsonl"
+    assert main(["replay", str(missing), "--json"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "snagline replay:" in captured.err
+
+
+def test_replay_json_omits_raw_event_content(capsys, tmp_path) -> None:
+    from snagline.cli import main
+
+    secret = "SECRET_PROMPT_CONTENT"
+    traj = tmp_path / "raw.jsonl"
+    traj.write_text(
+        "\n".join(
+            json.dumps(
+                {
+                    "step_id": str(i),
+                    "episode_id": "ep-raw",
+                    "timestamp": 1.0,
+                    "action_type": "tool_call",
+                    "action_signature": "SIG",
+                    "metadata": {"prompt": secret, "tool_payload": secret},
+                }
+            )
+            for i in range(3)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert main(["replay", str(traj), "--json"]) == 0
+    out = capsys.readouterr().out
+    data = json.loads(out)
+    assert data["risk_count"] >= 1
+    assert secret not in out
+    assert "prompt" not in out
+    assert "tool_payload" not in out
+
+
+def test_replay_json_does_not_change_non_json_modes(capsys, tmp_path) -> None:
+    from snagline.cli import main
+
+    traj = tmp_path / "quiet.jsonl"
+    traj.write_text(
+        "\n".join(
+            json.dumps(
+                {
+                    "step_id": str(i),
+                    "episode_id": "ep-cli",
+                    "timestamp": 1.0,
+                    "action_type": "tool_call",
+                    "action_signature": "SIG",
+                }
+            )
+            for i in range(3)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert main(["replay", str(traj), "--quiet"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
 
 
 def test_fixture_signatures_match_current_signature_width() -> None:

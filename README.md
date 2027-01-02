@@ -774,6 +774,7 @@ from snagline import Monitor, StepEvent, FailureRisk, Config, make_signature, wa
 | Command | Purpose |
 |:--|:--|
 | `snagline replay trajectory.jsonl --summary` | Offline batch analysis |
+| `snagline replay trajectory.jsonl --json` | Offline batch analysis as one machine-readable JSON object (`steps`, `risk_count`, and structural `risks` records; no prompt or tool payload content) |
 | `snagline bench` | Overhead benchmark (us/step) |
 | `snagline serve --port 8787` | HTTP sidecar for non-Python agents |
 | `snagline serve --check-config` | Run the full sidecar startup validation and exit 0/2 without binding a port or printing the listening banner (issue #1348) |

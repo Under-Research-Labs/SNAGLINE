@@ -315,6 +315,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_replay.add_argument(
         "--summary", action="store_true", help="Print a trailing summary line."
     )
+    p_replay.add_argument(
+        "--json",
+        action="store_true",
+        help="Print one machine-readable JSON summary and suppress console risks.",
+    )
 
     sub.add_parser(
         "bench",
@@ -1974,7 +1979,7 @@ def main(argv: list[str] | None = None) -> int:
         if cfg is None:
             return 2
         sinks: list[AlertSink] = []
-        if not args.quiet:
+        if not args.quiet and not args.json:
             # Same composition as Monitor.default(): console plus, for
             # log_format="json", LoggingSink alongside it (issues #99/#119).
             sinks.extend(_console_sinks(cfg))
@@ -1985,7 +1990,27 @@ def main(argv: list[str] | None = None) -> int:
         steps = replay(args.trajectory, monitor=monitor)
         if steps < 0:
             return 2
-        if args.summary:
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "steps": steps,
+                        "risk_count": counter.count,
+                        "risks": [
+                            {
+                                "trigger": risk.trigger,
+                                "severity": risk.severity,
+                                "score": risk.score,
+                                "episode_id": risk.episode_id,
+                                "step_id": risk.step_id,
+                                "timestamp": risk.timestamp,
+                            }
+                            for risk in counter.risks
+                        ],
+                    }
+                )
+            )
+        elif args.summary:
             print(
                 f"replayed {steps} steps; {counter.count} risk(s) emitted",
                 file=sys.stderr,
