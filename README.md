@@ -876,7 +876,7 @@ SNAGLINE sits at the overlap of real-time monitoring, anomaly detection, and rel
 
 - **Two pipelines, one package.** Runtime failure detection (`Monitor` and the detectors above) is fail-open, observes `StepEvent`s, and never blocks a tool. Pre-execution security (`snagline.authorize` plus the `*_security` modules) decides allow / ask / deny **before** a tool runs and is opt-in per policy. Neither path changes the other's guarantees, and importing the package does not load the policy gate.
 - **Tested on Linux and Windows.** CI runs the suite on Linux for Python 3.10 through 3.13, and on Windows for 3.12 and 3.13. The Linux legs enforce the 80% line-coverage gate from `pyproject.toml`; the Windows legs run coverage report-only, so a Windows-only regression shows up as a red test rather than as a coverage number to keep in lockstep. See [Empirical Verification](#automated-test-suite-and-benchmarks) for the exact command and environment.
-- **On PyPI as `snagline` 0.2.0** (`pip install snagline`; clone still works via `pip install .` see Quick Start). The `snagline[langchain]`-style names used elsewhere in this README are the extras this package declares.
+- **On PyPI as `snagline` 0.3.0** (`pip install snagline`; clone still works via `pip install .` see Quick Start). The `snagline[langchain]`-style names used elsewhere in this README are the extras this package declares.
 - **Overhead is measured, not asserted.** Run `snagline bench` to reproduce on your hardware.
 - **Framework adapters are optional extras; sinks ship in core.** The LangChain, LangGraph, Autogen, and CrewAI adapters are optional installs (`pip install snagline[langchain]`, etc.); the OpenAI and Anthropic SDK call-shape adapters ship in core, and their extras only name the SDKs the bundled demos use. The console, webhook, Slack, PagerDuty, and dedup sinks are zero-dependency stdlib and always available.
 - **The latency anomaly detector requires warm-up.** It learns a baseline from `cusum_min_samples` (default 5) events before any alarm can fire. This prevents false positives on normal jitter but means the detector is blind during warm-up. The default was deliberately lowered from 20 to 5 (issue #9) so tools called only a handful of times are still monitored; the frozen baseline plus sigma floors keep a single large spike alarmable right after warm-up instead of requiring several sustained ones. A calibrated `BaselineProfile` (issue #101) removes the blind spot for tools it describes. With `cusum_refit_every` set, the frozen baseline is periodically re-checked against a parallel learner, so drift in the baseline itself becomes visible instead of being learned away silently.
@@ -927,6 +927,7 @@ the ESN ensemble leg.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor guide: the
 five gates' real output, the issue bar, and what a PR is expected to carry.
+For the maintainer release process, see [RELEASING.md](RELEASING.md).
 
 Open an issue before submitting large PRs.
 
