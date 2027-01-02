@@ -529,7 +529,7 @@ python benchmarks/soak_benchmark.py
 
 ## Framework Integration
 
-SNAGLINE plugs into agent frameworks without becoming one. Six adapters ship in `src/snagline/adapters/`, all optional installs so the core stays zero-dependency:
+SNAGLINE plugs into agent frameworks without becoming one. Seven adapters ship in `src/snagline/adapters/`, all optional installs so the core stays zero-dependency:
 
 | Adapter | Module | Install | Notes |
 |:--|:--|:--|:--|
@@ -539,6 +539,7 @@ SNAGLINE plugs into agent frameworks without becoming one. Six adapters ship in 
 | Claude Code | `claude_code.py` | (built-in) | Maps native hook payloads via `ingest_payload`. Works over HTTP sidecar or file bridge. |
 | Autogen | `autogen.py` | `pip install snagline[autogen]` | `SnaglineAutogenHandler` + `run_and_monitor` wrapping `agent.run_stream`. Duck-typed, no hard Autogen version pin. |
 | CrewAI | `crewai.py` | `pip install snagline[crewai]` | `snagline_step_callback` for `Agent(step_callback=...)`, plus `observe_crewai_step`. Duck-typed, no hard CrewAI version pin. |
+| LlamaIndex | `llamaindex_adapter.py` | `pip install snagline[llamaindex]` | `SnaglineLlamaIndexHandler` mapping `on_event_start`/`on_event_end`/`on_event_error` for tool and LLM callbacks. Duck-typed, no hard LlamaIndex version pin. |
 
 Each adapter translates framework-specific events into `StepEvent`s and calls `monitor.ingest()`. None of them contain detection logic.
 
@@ -569,6 +570,22 @@ handler = SnaglineCallbackHandler(monitor, "ep-1")
 chain.invoke(question, config={"callbacks": [handler]})
 handler.close()  # optional: clears per-episode detector state
 ```
+
+### LlamaIndex adapter
+
+```python
+from snagline import Monitor
+from snagline.adapters.llamaindex_adapter import SnaglineLlamaIndexHandler
+from llama_index.core import Settings
+
+monitor = Monitor.default()
+handler = SnaglineLlamaIndexHandler(monitor, "ep-1")
+Settings.callback_manager.add_handler(handler)
+...
+handler.close()  # optional: clears per-episode detector state
+```
+
+Tool callbacks map to `tool_call`, LLM callbacks to `message` with token counts when reported, and start/end pairs carry latency. Signatures hash the tool arguments or prompt text without retaining raw content. Every callback is fail-open.
 
 ### LangGraph adapter
 
@@ -878,7 +895,7 @@ SNAGLINE sits at the overlap of real-time monitoring, anomaly detection, and rel
 - **Tested on Linux and Windows.** CI runs the suite on Linux for Python 3.10 through 3.13, and on Windows for 3.12 and 3.13. The Linux legs enforce the 80% line-coverage gate from `pyproject.toml`; the Windows legs run coverage report-only, so a Windows-only regression shows up as a red test rather than as a coverage number to keep in lockstep. See [Empirical Verification](#automated-test-suite-and-benchmarks) for the exact command and environment.
 - **On PyPI as `snagline` 0.2.0** (`pip install snagline`; clone still works via `pip install .` see Quick Start). The `snagline[langchain]`-style names used elsewhere in this README are the extras this package declares.
 - **Overhead is measured, not asserted.** Run `snagline bench` to reproduce on your hardware.
-- **Framework adapters are optional extras; sinks ship in core.** The LangChain, LangGraph, Autogen, and CrewAI adapters are optional installs (`pip install snagline[langchain]`, etc.); the OpenAI and Anthropic SDK call-shape adapters ship in core, and their extras only name the SDKs the bundled demos use. The console, webhook, Slack, PagerDuty, and dedup sinks are zero-dependency stdlib and always available.
+- **Framework adapters are optional extras; sinks ship in core.** The LangChain, LangGraph, Autogen, CrewAI, and LlamaIndex adapters are optional installs (`pip install snagline[langchain]`, etc.); the OpenAI and Anthropic SDK call-shape adapters ship in core, and their extras only name the SDKs the bundled demos use. The console, webhook, Slack, PagerDuty, and dedup sinks are zero-dependency stdlib and always available.
 - **The latency anomaly detector requires warm-up.** It learns a baseline from `cusum_min_samples` (default 5) events before any alarm can fire. This prevents false positives on normal jitter but means the detector is blind during warm-up. The default was deliberately lowered from 20 to 5 (issue #9) so tools called only a handful of times are still monitored; the frozen baseline plus sigma floors keep a single large spike alarmable right after warm-up instead of requiring several sustained ones. A calibrated `BaselineProfile` (issue #101) removes the blind spot for tools it describes. With `cusum_refit_every` set, the frozen baseline is periodically re-checked against a parallel learner, so drift in the baseline itself becomes visible instead of being learned away silently.
 - **Idle detection and the silence hole.** In-band detectors can never see a hung host: no events means no `observe()` calls, so a deadlocked tool or an OOM-stopped worker produces no signal at all. The opt-in time axis narrows this from inside (`idle_warn_seconds` fires one `idle_gap` risk when consecutive ingests drift too far apart, derived from event timestamps so replay stays deterministic), but only while events were flowing to snagline in the first place. For full coverage pair it with `snagline watch --heartbeat PATH` plus an external watcher (cron, systemd timer, k8s probe): the heartbeat file's mtime going stale is the externally detectable "host is silent" signal.
 - **Goal-drift without the drift extra is structural only.** The built-in detector compares per-tool error rate, latency, and tool-name sets. Semantic (embedding) drift needs `pip install snagline[drift]` (sentence-transformers, issue #81) and a baseline fitted with `fit_semantic_baseline`; without it the semantic side stays inert, logged and fail-open.

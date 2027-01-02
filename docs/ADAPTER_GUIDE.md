@@ -74,10 +74,12 @@ non-idempotent without touching payloads:
 from snagline.adapters.langchain_adapter import SnaglineCallbackHandler
 from snagline.adapters.autogen import SnaglineAutogenHandler
 from snagline.adapters.crewai import snagline_step_callback
+from snagline.adapters.llamaindex_adapter import SnaglineLlamaIndexHandler
 
 handler = SnaglineCallbackHandler(monitor, "ep", side_effect_tools={"charge_card", "send_email"})
 autogen_handler = SnaglineAutogenHandler(monitor, "ep", side_effect_tools={"charge_card"})
 crewai_cb = snagline_step_callback(monitor, "ep", side_effect_tools={"charge_card"})
+llamaindex_handler = SnaglineLlamaIndexHandler(monitor, "ep", side_effect_tools={"charge_card"})
 # Autogen also supports the same via run_and_monitor(..., side_effect_tools={...})
 ```
 
@@ -145,12 +147,16 @@ to protect constraints it cannot see. Enable it with
 | `adapters/langgraph_adapter.py` | LangGraph `graph.stream()` | pass-through iterator wrapper |
 | `adapters/autogen.py` | Autogen `agent.run_stream(task)` | `SnaglineAutogenHandler` observer + `run_and_monitor` wrapper |
 | `adapters/crewai.py` | CrewAI `Agent(step_callback=...)` | `snagline_step_callback` returning the hook callable |
+| `adapters/llamaindex_adapter.py` | LlamaIndex `Settings.callback_manager` | `BaseHandler`-compatible `SnaglineLlamaIndexHandler` mapping `on_event_start`/`on_event_end`/`on_event_error` |
 | `adapters/continuum_adapter.py` | CONTINUUM `Storage` event log | `ContinuumAdapter` poll/push translating ledger entries |
 | `server/http_server.py` | any non-Python runtime | stdlib HTTP sidecar, `POST /events` |
 
-Both the Autogen and CrewAI adapters are duck-typed: they read event objects via
-`model_dump()` with attribute/dict fallbacks, so they import without the
-framework installed and never hard-couple to a specific release. The CONTINUUM
+The Autogen, CrewAI, and LlamaIndex adapters are duck-typed: they read event
+objects via `model_dump()` with attribute/dict fallbacks, so they import without
+the framework installed and never hard-couple to a specific release. The
+LlamaIndex handler guards its `BaseHandler` import, accepts `**kwargs` payloads
+on every callback, and swallows mapping/monitor/clock failures so a host
+callback never raises. The CONTINUUM
 adapter (`pip install snagline[continuum]`, issue #79) is duck-typed the
 same way: it calls only the verified public read pair
 (`read_events(run_id, *, after_sequence=0, upto=None)` + `last_sequence(run_id)`)

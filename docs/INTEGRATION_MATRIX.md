@@ -11,7 +11,7 @@ dependency-free unless noted; the core is always zero-required-dependency.
 | Claude Code hooks | `snagline hook` as a `PostToolUse`/`PreToolUse` hook | any CLI agent | one hook line |
 | File / command bridge | `snagline watch --file` or `hook --out` | any | forward one JSON line |
 | Python auto-instrumentation | `snagline.auto` (OpenAI/Anthropic/LangChain) | Python | one import |
-| Framework adapters | `adapters.raw`, `langchain`, `langgraph`, `autogen`, `crewai`, `claude_code` | Python | wrap your loop |
+| Framework adapters | `adapters.raw`, `langchain`, `langgraph`, `autogen`, `crewai`, `llamaindex_adapter`, `claude_code` | Python | wrap your loop |
 | CONTINUUM ledger (free telemetry) | `adapters.continuum_adapter` poll/push over a CONTINUUM `Storage` handle (issue #79) | Python (CONTINUUM runs) | none in host; consumer of the existing ledger |
 
 ## Transport security
@@ -55,6 +55,7 @@ from snagline.adapters.langchain_adapter import SnaglineCallbackHandler
 from snagline.adapters.langgraph_adapter import watch_graph
 from snagline.adapters.autogen import SnaglineAutogenHandler
 from snagline.adapters.crewai import snagline_step_callback
+from snagline.adapters.llamaindex_adapter import SnaglineLlamaIndexHandler
 from snagline.adapters.continuum_adapter import ContinuumAdapter
 from snagline.adapters.claude_code import (
     HookTracker,
@@ -66,6 +67,15 @@ from snagline.adapters.claude_code import (
 Each adapter maps the framework's native callback/hook into a `StepEvent` and
 hands it to a `Monitor`. They are duck-typed so they work without the
 framework installed at import time.
+
+**LlamaIndex** uses the callback manager surface: construct
+`SnaglineLlamaIndexHandler(monitor, "ep-1")`, add it with
+`Settings.callback_manager.add_handler(handler)` (or `CallbackManager`), and call
+`handler.close()` at episode end. `on_event_start` / `on_event_end` /
+`on_event_error` for tool and LLM events map to `tool_call` and `message`
+steps with paired latency, error flags and token counts when reported; raw
+prompt/response content is never stored. The handler subclasses LlamaIndex's
+`BaseHandler` when installed and imports fine without it.
 
 **Claude Code** is the one adapter with a different usage shape, because
 Claude Code is not a Python library: it is a separate process that invokes a

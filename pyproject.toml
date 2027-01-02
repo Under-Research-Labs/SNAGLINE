@@ -33,6 +33,7 @@ langchain  = ["langchain-core>=0.2"]
 langgraph  = ["langgraph>=0.2"]
 autogen    = ["autogen-agentchat>=0.4"]
 crewai     = ["crewai>=0.30"]
+llamaindex = ["llama-index-core>=0.10"]
 # SDKs used by the bundled demos (real agent harnesses):
 openai     = ["openai>=1.0"]
 anthropic  = ["anthropic>=0.30"]
@@ -49,7 +50,7 @@ otel       = ["opentelemetry-api>=1.20", "opentelemetry-sdk>=1.20", "opentelemet
 dev        = ["pytest", "pytest-cov==7.1.0", "ruff==0.17.8", "mypy", "pyyaml>=6.0"]
 # Slack and PagerDuty sinks ship in the core and use only the stdlib, so they
 # need no extra dependency; the `all` extra pulls in the framework/SDK extras.
-all        = ["snagline[langchain,langgraph,autogen,crewai,openai,anthropic,ml,drift,continuum,otel]"]
+all        = ["snagline[langchain,langgraph,autogen,crewai,llamaindex,openai,anthropic,ml,drift,continuum,otel]"]
 
 [project.scripts]
 snagline = "snagline.cli:main"
