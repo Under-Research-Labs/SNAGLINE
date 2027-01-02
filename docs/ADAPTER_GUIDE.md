@@ -186,10 +186,25 @@ Honest limits, verified against current CONTINUUM source:
   the ledger.
 - `key_from_risk` must return the resolved idempotency key or `action_id`; a
   bare action name is refused by the real ledger with `LedgerError`.
-- Exercised against real CONTINUUM code only in the skip-guarded test
+- Exercised against real CONTINUUM code in the skip-guarded test
   `tests/sinks/test_continuum_sink.py::test_real_actionledger_flags_review`
-  (claim -> flag_for_review -> REQUIRES_REVIEW); no live CONTINUUM instance was
-  used for end-to-end polling.
+  (claim -> flag_for_review -> REQUIRES_REVIEW) and the opt-in live
+  end-to-end test `tests/test_continuum_live.py`, which drives a real
+  `ActionLedger.claim` through `ContinuumAdapter`, `Monitor`, and
+  `ContinuumSink` using temporary storage. Both pass when the optional
+  `snagline[continuum]` extra is importable and skip cleanly otherwise; no
+  external services are required.
+
+Run the live end-to-end test explicitly after installing the extra:
+
+```bash
+python -m pytest tests/test_continuum_live.py -q --no-cov
+```
+
+Verification status: the live end-to-end test has not been run against a
+live CONTINUUM installation in this checkout because the optional
+`continuum` package is not installed here; it skips cleanly and is wired to
+run in the CI CONTINUUM extra leg.
 
 ## Testing your adapter
 

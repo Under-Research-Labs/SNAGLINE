@@ -89,9 +89,20 @@ The CONTINUUM adapter watches an existing run's hash-chained ledger
 compensate) and needs zero new instrumentation on the CONTINUUM side. Verified
 against current CONTINUUM source: reads go through
 `read_events(run_id, *, after_sequence, upto)` + `last_sequence(run_id)`.
-Not exercised against a live CONTINUUM instance end-to-end; unit tests use a
-fake storage implementing only that verified surface, plus one skip-guarded
-test running the real `ActionLedger`.
+The adapter also has an opt-in live end-to-end test against the real
+CONTINUUM package (`tests/test_continuum_live.py`) covering a real
+`ActionLedger.claim` -> `ContinuumAdapter` -> `Monitor` ->
+`ContinuumSink` escalation to `REQUIRES_REVIEW` with temporary storage. It
+skips cleanly when the optional `snagline[continuum]` extra is absent; run it
+after installing the extra with:
+
+```bash
+python -m pytest tests/test_continuum_live.py -q --no-cov
+```
+
+Live verification status in this checkout: skipped because the optional
+`continuum` package is not installed; it is wired into the CI CONTINUUM extra
+leg so it runs when CONTINUUM is present.
 
 ## Sinks (escalation)
 

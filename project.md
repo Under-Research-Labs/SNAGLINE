@@ -987,5 +987,11 @@ for per-leg totals, which vary with the optional extras installed).
   distribution; core stays zero-dependency either way.
 - **Verification honesty**: unit tests use a fake storage implementing only
   the verified surface; one skip-guarded test drives the real
-  `ActionLedger.claim` -> `flag_for_review` path where CONTINUUM is importable.
-  No end-to-end run against a live CONTINUUM instance has been performed.
+  `ActionLedger.claim` -> `flag_for_review` path where CONTINUUM is importable,
+  and the opt-in live end-to-end test `tests/test_continuum_live.py` drives a
+  real claim through `ContinuumAdapter`, `Monitor`, and `ContinuumSink` to a
+  recorded `REQUIRES_REVIEW` action key using temporary storage. Run it with
+  `python -m pytest tests/test_continuum_live.py -q --no-cov` after installing
+  `snagline[continuum]`; it skips cleanly without the extra. In this checkout
+  the package is not installed, so the live path is unexecuted here; it is
+  wired to run in the CI CONTINUUM extra leg.

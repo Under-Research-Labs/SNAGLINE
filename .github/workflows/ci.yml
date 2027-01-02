@@ -111,12 +111,13 @@ jobs:
           python -m pytest tests/ -q
 
   test-continuum:
-    # The CONTINUUM sink's only live test (test_real_actionledger_flags_review)
-    # skips unless continuum is importable, and no other leg installs it, so the
-    # sink's hand-rolled MiniStorage double could rot in silence -- exactly how
-    # the real ActionLedger's ``source=`` kwarg reached SNAGLINE as an
-    # in-the-wild TypeError in issue #296. This leg installs CONTINUUM from
-    # source so that test actually runs on every PR instead of skipping.
+    # The CONTINUUM live tests (test_real_actionledger_flags_review and
+    # tests/test_continuum_live.py) skip unless continuum is importable, and no
+    # other leg installs it, so the sink's hand-rolled MiniStorage double could
+    # rot in silence -- exactly how the real ActionLedger's ``source=`` kwarg
+    # reached SNAGLINE as an in-the-wild TypeError in issue #296. This leg
+    # installs CONTINUUM from source so those tests actually run on every PR
+    # instead of skipping.
     #
     # It tracks CONTINUUM's default branch deliberately: upstream signature
     # drift is meant to land as a loud red job here, not slip past a pinned ref.
@@ -164,7 +165,7 @@ jobs:
       - name: Run CONTINUUM sink tests against the real package
         run: |
           . .venv/bin/activate
-          python -m pytest tests/sinks/test_continuum_sink.py -q --cov-fail-under=0
+          python -m pytest tests/sinks/test_continuum_sink.py tests/test_continuum_live.py -q --cov-fail-under=0
 
   benchmark-accuracy:
     # False-positive gate (issue #148): replays the committed deterministic
