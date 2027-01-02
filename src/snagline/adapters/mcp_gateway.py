@@ -85,8 +85,7 @@ class McpToolRequest:
             )
         if not isinstance(self.context, Mapping):
             raise ValueError(
-                "invalid context; must be a mapping, "
-                f"got {type(self.context).__name__}"
+                f"invalid context; must be a mapping, got {type(self.context).__name__}"
             )
 
     def to_tool_request(self) -> ToolRequest:
