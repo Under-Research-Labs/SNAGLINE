@@ -236,6 +236,125 @@ jobs:
           . .venv/bin/activate
           bash tests/real_world_test.sh
 
+  packaging-smoke:
+    # Builds the published artifacts from a clean checkout and exercises the
+    # installed wheel away from the source tree (issue #1385). The editable
+    # test matrix runs with src/ importable, so a missing package file, broken
+    # console script, or build-only failure would otherwise only surface at
+    # release time. The core is zero-dependency, so no extras are installed.
+    name: Packaging smoke (wheel + sdist)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and wheel
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/build-venv"
+          . "$RUNNER_TEMP/build-venv/bin/activate"
+          python -m pip install --upgrade pip
+          python -m pip install build
+          rm -rf dist
+          python -m build
+          ls -l dist
+          python - <<'PY'
+          import pathlib
+
+          dist = pathlib.Path("dist")
+          wheels = list(dist.glob("*.whl"))
+          sdists = list(dist.glob("*.tar.gz"))
+          assert len(wheels) == 1, f"expected one wheel, found {wheels}"
+          assert len(sdists) == 1, f"expected one sdist, found {sdists}"
+          print(f"built {wheels[0].name} and {sdists[0].name}")
+          PY
+
+      - name: Install wheel into a fresh environment
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/wheel-venv"
+          . "$RUNNER_TEMP/wheel-venv/bin/activate"
+          # Install only the built wheel, with no extras and no dependency
+          # resolution: the core must stay dependency-free.
+          python -m pip install --no-deps dist/*.whl
+          test -x "$RUNNER_TEMP/wheel-venv/bin/snagline"
+          # Drop the checkout's dist/ so the verify step only sees the venv.
+          rm -rf dist
+
+      - name: Verify installed wheel (offline, zero extras)
+        env:
+          REPO_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          unset PYTHONPATH
+          # Run outside the checkout so src/ can never shadow the installed package.
+          cd "$RUNNER_TEMP"
+          . "$RUNNER_TEMP/wheel-venv/bin/activate"
+          snagline --version
+          printf '{}\n' > minimal-config.json
+          snagline --config minimal-config.json serve --check-config
+          python - <<'PY'
+          import importlib
+          import os
+          import pathlib
+          from importlib.metadata import distribution
+
+          import snagline
+
+          pkg_dir = pathlib.Path(snagline.__file__).resolve().parent
+          repo_root = pathlib.Path(os.environ["REPO_ROOT"]).resolve()
+          assert repo_root not in pkg_dir.parents, (
+              f"snagline was imported from the source tree: {pkg_dir}"
+          )
+          assert (pkg_dir / "py.typed").is_file(), "installed wheel is missing py.typed"
+
+          scripts = {
+              entry.name: entry.value
+              for entry in distribution("snagline").entry_points
+              if entry.group == "console_scripts"
+          }
+          assert scripts.get("snagline") == "snagline.cli:main", (
+              f"console script missing or wrong: {scripts!r}"
+          )
+
+          core_modules = [
+              "snagline",
+              "snagline.cli",
+              "snagline.config",
+              "snagline.events",
+              "snagline.monitor",
+              "snagline.risk",
+              "snagline.state",
+              "snagline.detectors",
+              "snagline.sinks",
+              "snagline.server.http_server",
+          ]
+          adapter_modules = [
+              "snagline.adapters",
+              "snagline.adapters.anthropic",
+              "snagline.adapters.autogen",
+              "snagline.adapters.claude_code",
+              "snagline.adapters.continuum_adapter",
+              "snagline.adapters.crewai",
+              "snagline.adapters.langchain_adapter",
+              "snagline.adapters.langgraph_adapter",
+              "snagline.adapters.mcp_gateway",
+              "snagline.adapters.openai",
+              "snagline.adapters.raw",
+          ]
+          for module in core_modules + adapter_modules:
+              importlib.import_module(module)
+          print(
+              f"imported {len(core_modules) + len(adapter_modules)} modules "
+              f"from {pkg_dir}"
+          )
+          PY
+
   workflow-lint:
     # Workflow linter (issue #600): runs actionlint on all .github/workflows/*.yml
     # on every push and PR to catch unparseable workflows, syntax errors, and expression

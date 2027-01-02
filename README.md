@@ -925,6 +925,12 @@ locally and then fails CI. Optional extras add their own test legs: `pip install
 un-skips the LangChain integration tests, and `pip install ".[ml]"` enables
 the ESN ensemble leg.
 
+CI also runs a packaging smoke job that builds the wheel and sdist from a clean
+checkout, installs the wheel into a fresh environment with no extras, and runs
+the installed `snagline` CLI (`--version` and `serve --check-config`) plus import
+checks outside the source tree. Reproduce it by installing `build`, running
+`python -m build`, and installing `dist/*.whl` into a clean virtual environment.
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor guide: the
 five gates' real output, the issue bar, and what a PR is expected to carry.
 

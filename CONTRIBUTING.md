@@ -28,9 +28,10 @@ invokes the `snagline` console script rather than `python -m`.
 
 ## The gates
 
-CI runs six jobs: a test matrix (OS x Python), the `ml` and `continuum` extra
-legs, an accuracy gate, a real-world smoke job, and a version-tag check. Local
-equivalents, in the order worth running them:
+CI runs eight jobs: a test matrix (OS x Python), the `ml` and `continuum` extra
+legs, an accuracy gate, a real-world smoke job, a packaging smoke job, a
+workflow-lint check, and a version-tag check. Local equivalents, in the order
+worth running them:
 
 ```bash
 ruff check src tests && ruff format --check src tests
@@ -39,6 +40,14 @@ python -m pytest tests/ -q
 python benchmarks/detection_accuracy.py --fixtures benchmarks/fixtures --format table
 bash tests/real_world_test.sh
 ```
+
+The packaging smoke job builds the wheel and sdist with `python -m build`,
+installs the wheel into a fresh virtual environment with no extras, and runs
+the installed `snagline` entry point and import checks from outside the source
+tree. Reproduce it locally with `python -m pip install build && python -m build`
+followed by installing `dist/*.whl` into a clean venv and running
+`snagline --version` and `snagline serve --check-config`. It stays offline after
+dependency installation and leaves the zero-dependency core unchanged.
 
 Real status lines on master (`9dbed7f`, Python 3.12, macOS). Run the commands
 yourself — file counts, timings, and test counts all vary by branch, platform,

@@ -69,3 +69,50 @@ import os
     broken_file.write_text(broken_content, encoding="utf-8")
     with pytest.raises(yaml.YAMLError):
         yaml.safe_load(broken_file.read_text(encoding="utf-8"))
+
+
+def test_packaging_smoke_job_builds_and_verifies_installed_wheel() -> None:
+    """The packaging smoke job must build both artifacts and test the wheel (issue #1385).
+
+    The editable test matrix runs with src/ importable, so it cannot catch a
+    missing package file, broken console script, or sdist build failure. Pin the
+    job's essential shape so a future edit cannot quietly drop a half.
+    """
+    ci_path = _WORKFLOWS_DIR / "ci.yml"
+    parsed = yaml.safe_load(ci_path.read_text(encoding="utf-8"))
+    job = parsed.get("jobs", {}).get("packaging-smoke")
+    assert job is not None, "ci.yml missing 'packaging-smoke' job"
+    assert job.get("timeout-minutes"), "packaging-smoke must be bounded in time"
+
+    run_steps = [
+        step["run"]
+        for step in job.get("steps", [])
+        if isinstance(step, dict) and isinstance(step.get("run"), str)
+    ]
+    script = "\n".join(run_steps)
+
+    assert "python -m build" in script, "packaging-smoke must build wheel and sdist"
+    assert "*.whl" in script and "*.tar.gz" in script, (
+        "packaging-smoke must assert both a wheel and an sdist were produced"
+    )
+    assert "python -m venv" in script, (
+        "packaging-smoke must install into a fresh virtual environment"
+    )
+    assert "pip install --no-deps dist/*.whl" in script, (
+        "packaging-smoke must install only the built wheel without extras"
+    )
+    assert "pip install -e" not in script, (
+        "packaging-smoke must not install the checkout in editable mode"
+    )
+    assert "unset PYTHONPATH" in script, (
+        "packaging-smoke must clear PYTHONPATH before verifying the wheel"
+    )
+    assert "snagline --version" in script
+    assert "serve --check-config" in script
+    assert "py.typed" in script, "packaging-smoke must check the PEP 561 marker"
+    assert "console_scripts" in script, (
+        "packaging-smoke must check the snagline console script entry point"
+    )
+    assert "snagline.adapters" in script, (
+        "packaging-smoke must import the shipped adapter modules"
+    )
