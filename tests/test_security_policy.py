@@ -1,11 +1,12 @@
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
-from snagline.authorize import ToolRequest
+from snagline.authorize import Policy, ToolRequest
 from snagline.path_security import PathSecurityConfig
 from snagline.security_policy import (
     AgentRuleSpec,
@@ -100,6 +101,132 @@ def test_documented_example_policy_validates_and_compiles():
     assert policy.decide(ToolRequest("Deploy", "push")).decision == "deny"
     subagent_write = ToolRequest("Write", "write", agent_id="untrusted_subagent")
     assert policy.decide(subagent_write).decision == "deny"
+
+
+def _cookbook_policy_blocks() -> list[tuple[str, str]]:
+    doc = Path(__file__).resolve().parent.parent / "docs" / "SECURITY_POLICY.md"
+    text = doc.read_text(encoding="utf-8")
+    start = text.index("## Cookbook")
+    section = text[start : text.index("## Compilation & Usage", start)]
+    pattern = re.compile(r"```(json|yaml)\n(.*?)```", re.DOTALL)
+    return [(match.group(1), match.group(2)) for match in pattern.finditer(section)]
+
+
+def test_cookbook_policy_recipes_load_and_compile() -> None:
+    """Every fenced policy block in the cookbook must load and compile, so
+    the documented recipes cannot drift from the schema (issue #1380)."""
+    pytest.importorskip("yaml")
+    blocks = _cookbook_policy_blocks()
+    assert len(blocks) >= 5
+    names: set[str] = set()
+    policies: dict[str, Policy] = {}
+    for _language, block in blocks:
+        schema = load_security_policy(block)
+        assert schema.name not in names, f"duplicate cookbook policy {schema.name!r}"
+        names.add(schema.name)
+        assert schema.profile == "fail_closed"
+        policy = compile_policy(schema)
+        assert policy.policy_id == schema.name
+        assert policy.default_decision == "deny"
+        policies[schema.name] = policy
+
+    def decision(
+        policy_name: str,
+        tool: str,
+        *,
+        agent_id: str | None = None,
+        **tool_input: str,
+    ) -> str:
+        request = ToolRequest.from_tool_input(tool, tool_input, agent_id=agent_id)
+        return policies[policy_name].decide(request).decision
+
+    assert (
+        decision(
+            "read_only_repo_agent", "Read", file_path="/workspace/repo/src/main.py"
+        )
+        == "allow"
+    )
+    assert decision("read_only_repo_agent", "Read", file_path="/etc/passwd") == "deny"
+    assert (
+        decision("read_only_repo_agent", "Write", file_path="/workspace/repo/a")
+        == "deny"
+    )
+    assert decision("read_only_repo_agent", "Deploy") == "deny"
+
+    assert decision("fail_closed_explicit_allows", "Read") == "allow"
+    assert decision("fail_closed_explicit_allows", "Bash") == "deny"
+    assert decision("fail_closed_explicit_allows", "Deploy") == "deny"
+
+    assert (
+        decision("per_agent_tool_restrictions", "Read", agent_id="researcher")
+        == "allow"
+    )
+    assert (
+        decision("per_agent_tool_restrictions", "Write", agent_id="researcher")
+        == "deny"
+    )
+    assert (
+        decision("per_agent_tool_restrictions", "Deploy", agent_id="release_bot")
+        == "ask"
+    )
+    assert (
+        decision("per_agent_tool_restrictions", "Write", agent_id="release_bot")
+        == "ask"
+    )
+    assert decision("per_agent_tool_restrictions", "Edit") == "deny"
+
+    assert (
+        decision(
+            "filesystem_confinement", "Read", file_path="/workspace/repo/src/main.py"
+        )
+        == "allow"
+    )
+    assert (
+        decision(
+            "filesystem_confinement", "Edit", file_path="/workspace/shared/notes.md"
+        )
+        == "allow"
+    )
+    assert (
+        decision(
+            "filesystem_confinement",
+            "Read",
+            file_path="/workspace/secrets/token.txt",
+        )
+        == "deny"
+    )
+    assert (
+        decision("filesystem_confinement", "Write", file_path="/tmp/out.txt") == "deny"
+    )
+    assert decision("filesystem_confinement", "Bash") == "deny"
+
+    assert (
+        decision(
+            "mcp_gateway_policy", "read_file", file_path="/workspace/repo/README.md"
+        )
+        == "allow"
+    )
+    assert (
+        decision("mcp_gateway_policy", "write_file", file_path="/workspace/repo/x")
+        == "ask"
+    )
+    assert decision("mcp_gateway_policy", "bash", command="ls") == "deny"
+    assert (
+        decision("mcp_gateway_policy", "delete_file", file_path="/workspace/repo/x")
+        == "deny"
+    )
+    assert (
+        decision("mcp_gateway_policy", "read_file", file_path="/etc/passwd") == "deny"
+    )
+    assert (
+        decision(
+            "mcp_gateway_policy",
+            "write_file",
+            agent_id="untrusted_worker",
+            file_path="/workspace/repo/x",
+        )
+        == "deny"
+    )
 
 
 def test_reject_invalid_field_types():

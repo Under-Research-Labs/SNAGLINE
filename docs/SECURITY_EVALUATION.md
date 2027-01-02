@@ -48,6 +48,10 @@ snagline validate-policy config/security_policy.yaml
 
 Exits `0` if the policy strictly satisfies the schema, or `2` with validation errors on unknown fields or conflicts.
 
+Ready-to-use policies for common postures (read-only agents, fail-closed
+allowlists, per-agent restrictions, filesystem confinement, and MCP/sidecar
+deployments) are in the [security policy cookbook](SECURITY_POLICY.md#cookbook).
+
 ## Sidecar HTTP Endpoint (`POST /security/eval`)
 
 The SNAGLINE sidecar server exposes `POST /security/eval` on its default port,
