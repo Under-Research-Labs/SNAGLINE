@@ -7,7 +7,8 @@ the maintainers hold. For the design contracts behind detectors, adapters, and
 bridges, read [docs/DETECTOR_GUIDE.md](docs/DETECTOR_GUIDE.md),
 [docs/ADAPTER_GUIDE.md](docs/ADAPTER_GUIDE.md), and
 [docs/FRAMEWORK_BRIDGES.md](docs/FRAMEWORK_BRIDGES.md) — this file does not
-repeat them.
+repeat them. To build your first integration end to end, follow
+[docs/ADAPTER_TUTORIAL.md](docs/ADAPTER_TUTORIAL.md).
 
 ## Setup
 

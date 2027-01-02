@@ -146,7 +146,9 @@ detector compares live traffic against it.
 ## Write your own adapter in ~10 lines
 
 If your agent is not covered above, map each step to a `StepEvent` and feed
-it to a `Monitor`. Minimal example:
+it to a `Monitor`. For a guided walkthrough with a fake host, tests, and
+registration steps, see [ADAPTER_TUTORIAL.md](ADAPTER_TUTORIAL.md). Minimal
+example:
 
 ```python
 from snagline.events import StepEvent, make_signature, step_clock

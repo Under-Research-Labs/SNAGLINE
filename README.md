@@ -585,7 +585,7 @@ Node name maps to `tool_name`, time between superstep yields maps to `latency_ms
 
 ### Extending with a new adapter
 
-Writing a new adapter should be achievable in under 50 lines against a documented protocol. See [docs/ADAPTER_GUIDE.md](docs/ADAPTER_GUIDE.md) for the full guide.
+Writing a new adapter should be achievable in under 50 lines against a documented protocol. See [docs/ADAPTER_GUIDE.md](docs/ADAPTER_GUIDE.md) for the full guide and [docs/ADAPTER_TUTORIAL.md](docs/ADAPTER_TUTORIAL.md) for a step-by-step walkthrough from a fake host to a passing test.
 
 ## Sinks
 
@@ -906,6 +906,7 @@ For the full contributor guide — setup, the CI gates and their real output, th
 New here? Start with the pinned [good first issues guide](https://github.com/Under-Research-Labs/SNAGLINE/issues/880), claim an issue there, then open your pull request.
 
 - [docs/ADAPTER_GUIDE.md](docs/ADAPTER_GUIDE.md) -- wire any framework into SNAGLINE in an afternoon.
+- [docs/ADAPTER_TUTORIAL.md](docs/ADAPTER_TUTORIAL.md) -- step-by-step tutorial: build, test, and register an adapter.
 - [docs/DETECTOR_GUIDE.md](docs/DETECTOR_GUIDE.md) -- the detector contract, constraints, and test shape.
 - [docs/FRAMEWORK_BRIDGES.md](docs/FRAMEWORK_BRIDGES.md) -- connect external agent processes via HTTP, command, or file bridges.
 
@@ -957,6 +958,7 @@ See [LICENSE](LICENSE) for the full license text, and [NOTICE](NOTICE) for attri
 Deep reference material:
 
 - [docs/ADAPTER_GUIDE.md](docs/ADAPTER_GUIDE.md) -- how to write a new adapter in under 50 lines
+- [docs/ADAPTER_TUTORIAL.md](docs/ADAPTER_TUTORIAL.md) -- step-by-step adapter and plugin tutorial
 - [docs/DETECTOR_GUIDE.md](docs/DETECTOR_GUIDE.md) -- the detector contract, constraints, and test shape
 - [docs/FRAMEWORK_BRIDGES.md](docs/FRAMEWORK_BRIDGES.md) -- connect external agent processes
 - [docs/REAL_WORLD_PROOF.md](docs/REAL_WORLD_PROOF.md) -- verbatim evidence from real LLM runs

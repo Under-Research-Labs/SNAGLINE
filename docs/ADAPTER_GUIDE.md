@@ -201,5 +201,8 @@ two things: events reach the Monitor with the right fields, and a known-bad
 sequence (repeated identical action, consecutive errors) actually trips a
 detector through your adapter.
 
+For a complete walkthrough from a fake host to a passing test, see
+[docs/ADAPTER_TUTORIAL.md](ADAPTER_TUTORIAL.md).
+
 ---
 *Licensed under the Apache License, Version 2.0. Contributions are welcome.*
